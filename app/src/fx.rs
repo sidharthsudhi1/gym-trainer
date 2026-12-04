@@ -1,0 +1,133 @@
+//! Motion, ported from Magic UI (magicui.design). Magic UI ships React +
+//! Tailwind + motion components, so these are rewrites in Leptos and plain CSS:
+//!
+//! - `Ring`: Animated Circular Progress Bar (rest timer).
+//! - `Ticker`: Number Ticker (workout summary and progress stats).
+//! - `Confetti`: Confetti (finishing a workout). CSS particles, no canvas library.
+//! - Blur Fade and Shimmer Button are CSS only: `.fade-in` and `button.shimmer`
+//!   in style.css.
+//!
+//! Everything stands still when the phone asks for reduced motion.
+
+use leptos::prelude::*;
+use std::f64::consts::PI;
+use std::time::Duration;
+
+/// Whether the phone asks for less motion (an accessibility setting).
+pub fn reduced_motion() -> bool {
+    window()
+        .match_media("(prefers-reduced-motion: reduce)")
+        .ok()
+        .flatten()
+        .is_some_and(|m| m.matches())
+}
+
+/// "12,340".
+pub fn fmt_int(n: i64) -> String {
+    let digits = n.unsigned_abs().to_string();
+    let mut out = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    if n < 0 { format!("-{out}") } else { out }
+}
+
+const RADIUS: f64 = 45.0;
+const CIRCUMFERENCE: f64 = 2.0 * PI * RADIUS;
+/// Gap between the two arcs, in percent of the circle (Magic UI's `--gap-percent`).
+const GAP: f64 = 5.0;
+
+/// Two arcs on one circle: the accent arc is `fraction` of the way round from
+/// the top, the faint arc fills the rest, with a small gap at both ends.
+#[component]
+pub fn Ring(#[prop(into)] fraction: Signal<f64>) -> impl IntoView {
+    let percent = move || fraction.get().clamp(0.0, 1.0) * 100.0;
+    let arc = |percent: f64| format!("{:.2} {CIRCUMFERENCE:.2}", percent * CIRCUMFERENCE / 100.0);
+    let rest = move || (100.0 - percent() - 2.0 * GAP).max(0.0);
+    view! {
+        <svg class="ring" viewBox="0 0 100 100" aria-hidden="true" focusable="false">
+            <circle
+                class="ring-track"
+                cx="50"
+                cy="50"
+                r="45"
+                transform="rotate(-90 50 50)"
+                style:stroke-dasharray=move || arc(rest())
+                style:stroke-dashoffset=move || format!("{:.2}", -(percent() + GAP) * CIRCUMFERENCE / 100.0)
+                style:opacity=move || if rest() < 1.0 { "0" } else { "1" }
+            />
+            <circle
+                class="ring-fill"
+                cx="50"
+                cy="50"
+                r="45"
+                transform="rotate(-90 50 50)"
+                style:stroke-dasharray=move || arc(percent())
+                style:opacity=move || if percent() < 0.5 { "0" } else { "1" }
+            />
+        </svg>
+    }
+}
+
+/// Counts up from zero to `value` with an ease-out, then shows the exact value.
+#[component]
+pub fn Ticker(value: i64) -> impl IntoView {
+    let animate = value > 0 && !reduced_motion();
+    let shown = RwSignal::new(if animate { 0 } else { value });
+    if animate {
+        let start = js_sys::Date::now();
+        let handle = StoredValue::new(None::<IntervalHandle>);
+        let stop = move || {
+            if let Some(h) = handle.try_get_value().flatten() {
+                h.clear();
+            }
+        };
+        let tick = move || {
+            let t = ((js_sys::Date::now() - start) / 900.0).min(1.0);
+            let eased = 1.0 - (1.0 - t).powi(3);
+            shown.set((value as f64 * eased).round() as i64);
+            if t >= 1.0 {
+                stop();
+            }
+        };
+        handle.set_value(set_interval_with_handle(tick, Duration::from_millis(16)).ok());
+        on_cleanup(stop);
+    }
+    view! { <span class="ticker">{move || fmt_int(shown.get())}</span> }
+}
+
+const CONFETTI_COLORS: [&str; 6] = [
+    "#14b8a6", "#f59e0b", "#3b82f6", "#ec4899", "#22c55e", "#a855f7",
+];
+
+/// A one-off burst of paper bits over the whole screen. Hidden from screen
+/// readers and taps; skipped entirely when the phone asks for reduced motion.
+#[component]
+pub fn Confetti() -> impl IntoView {
+    if reduced_motion() {
+        return ().into_any();
+    }
+    let random = js_sys::Math::random;
+    let pieces = (0..48)
+        .map(|i| {
+            let angle = random() * PI;
+            let speed = 140.0 + random() * 200.0;
+            let style = format!(
+                "--x:{:.0}px;--y:{:.0}px;--f:{:.0}px;--r:{:.0}deg;--d:{:.0}ms;--w:{:.0}px;--h:{:.0}px;--c:{}",
+                angle.cos() * speed,
+                -angle.sin() * speed,
+                160.0 + random() * 220.0,
+                (random() - 0.5) * 1080.0,
+                random() * 150.0,
+                6.0 + random() * 5.0,
+                8.0 + random() * 8.0,
+                CONFETTI_COLORS[i % CONFETTI_COLORS.len()],
+            );
+            view! { <i style=style></i> }
+        })
+        .collect_view();
+    view! { <div class="confetti" aria-hidden="true">{pieces}</div> }.into_any()
+}
