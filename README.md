@@ -2,6 +2,8 @@
 
 An offline-first workout app (PWA) written in Rust. It builds a weekly training plan from the research on muscle growth and strength, logs your sets with a rest timer, and tracks weekly volume per muscle. No server, no account, no running cost: your data stays on your phone.
 
+**Live:** [sidharthsudhi1.github.io/gym-trainer](https://sidharthsudhi1.github.io/gym-trainer/). Add it to your home screen and it works offline.
+
 ## The rules it follows
 
 | Rule | Source |
@@ -56,6 +58,8 @@ The browser suite covers planning, logging, the rest timer, workout summaries an
 ## Deploy for free
 
 `app/dist` is a plain static site, so any free static host works (Cloudflare Pages, GitHub Pages, Netlify). They all serve HTTPS, which the service worker needs. If the site lives under a subpath, such as a GitHub Pages project site, build with `trunk build --release --public-url /<repo-name>/`.
+
+This repo deploys itself to GitHub Pages. On every push to `main`, [`.github/workflows/pages.yml`](.github/workflows/pages.yml) runs the rules tests, builds with `--public-url /gym-trainer/` and publishes `app/dist`. Pull requests run the same build without publishing.
 
 ## Install on a phone
 
