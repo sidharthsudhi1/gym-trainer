@@ -1,0 +1,9 @@
+//! Training rules for the Gym Trainer app: exercise catalogue, program
+//! generator, volume accounting, workout log and stored data.
+//! Pure Rust with no browser code, so `cargo test -p engine` runs natively.
+
+pub mod catalog;
+pub mod data;
+pub mod log;
+pub mod program;
+pub mod volume;
