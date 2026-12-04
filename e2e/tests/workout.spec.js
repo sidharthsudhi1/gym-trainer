@@ -1,0 +1,190 @@
+import { test, expect, open, tab, makePlan, stored, startSession, logSet } from './helpers.js';
+
+const firstSets = async (page) => (await stored(page)).active.exercises[0].sets;
+
+test.beforeEach(async ({ page }) => {
+  await open(page);
+  await makePlan(page);
+});
+
+test('logs a session and moves to the next one', async ({ page }) => {
+  await startSession(page, 'Upper A');
+  await expect(page.locator('main section.card h3').first()).toHaveText('Bench Press');
+  for (let i = 0; i < 3; i++) await logSet(page, i, { kg: 60, reps: 10 - i, rir: 2 });
+  await page.getByRole('button', { name: 'Finish workout' }).click();
+  const saved = await stored(page);
+  expect(saved.active).toBeNull();
+  expect(saved.logs).toHaveLength(1);
+  expect(saved.logs[0].exercises).toHaveLength(1);
+  expect(saved.logs[0].exercises[0].sets.map((s) => s.reps)).toEqual([10, 9, 8]);
+  expect(saved.next_session).toBe(1);
+  await expect(page.locator('section.card.next h2')).toContainText('Lower A');
+});
+
+test('inputs take comma decimals and ignore junk', async ({ page }) => {
+  await startSession(page, 'Upper A');
+  const kg = page.getByLabel('Weight in kg').first();
+  const reps = page.getByLabel('Reps', { exact: true }).first();
+  const rir = page.getByLabel('Reps in reserve').first();
+  const cases = [
+    [kg, '62,5', (s) => s.weight_kg, 62.5],
+    [kg, 'abc', (s) => s.weight_kg, 0],
+    [kg, '-5', (s) => s.weight_kg, 0],
+    [kg, '1e40', (s) => s.weight_kg, 0],
+    [reps, '150', (s) => s.reps, 99],
+    [reps, '8.9', (s) => s.reps, 8],
+    [rir, '15', (s) => s.rir, 10],
+    [rir, '', (s) => s.rir, null],
+  ];
+  for (const [input, text, field, want] of cases) {
+    await input.fill(text);
+    await expect.poll(async () => field((await firstSets(page))[0]), { message: text }).toBe(want);
+  }
+});
+
+test('typing never loses focus or characters', async ({ page }) => {
+  await startSession(page, 'Upper A');
+  const kg = page.getByLabel('Weight in kg').first();
+  await kg.click();
+  await kg.pressSequentially('102.5', { delay: 30 });
+  await expect(kg).toHaveValue('102.5');
+  await expect(kg).toBeFocused();
+  await expect.poll(async () => (await firstSets(page))[0].weight_kg).toBe(102.5);
+});
+
+test('a set needs reps before it can be ticked', async ({ page }) => {
+  await startSession(page, 'Upper A');
+  await page.getByRole('button', { name: 'Mark set done' }).first().click();
+  await expect(page.getByLabel('Reps', { exact: true }).first()).toBeFocused();
+  await expect(page.locator('.set.done')).toHaveCount(0);
+  await expect(page.locator('.rest')).toHaveCount(0);
+  expect((await firstSets(page))[0].done).toBe(false);
+});
+
+test('a ticked set can be unticked', async ({ page }) => {
+  await startSession(page, 'Upper A');
+  await logSet(page, 0, { kg: 50, reps: 8 });
+  await expect(page.locator('.set.done')).toHaveCount(1);
+  await page.getByRole('button', { name: 'Mark set done' }).first().click();
+  await expect(page.locator('.set.done')).toHaveCount(0);
+  expect((await firstSets(page))[0].done).toBe(false);
+});
+
+test('adding a set copies the weight and keeps earlier entries', async ({ page }) => {
+  await startSession(page, 'Upper A');
+  await logSet(page, 0, { kg: 70, reps: 6, rir: 1 });
+  await page.getByLabel('Weight in kg').nth(2).fill('65');
+  await page.getByRole('button', { name: '+ Add set' }).first().click();
+  const kgInputs = page.locator('main section.card').first().getByLabel('Weight in kg');
+  await expect(kgInputs).toHaveCount(4);
+  await expect(kgInputs.nth(3)).toHaveValue('65');
+  await expect(kgInputs.nth(0)).toHaveValue('70');
+  await expect(page.locator('main section.card').first().locator('.set.done')).toHaveCount(1);
+  expect(await firstSets(page)).toHaveLength(4);
+});
+
+test('a reload mid-workout restores every entry', async ({ page }) => {
+  await startSession(page, 'Upper A');
+  await logSet(page, 0, { kg: 62.5, reps: 10, rir: 2 });
+  await page.getByLabel('Weight in kg').nth(1).fill('60');
+  await page.reload();
+  await expect(page.locator('h2.page')).toHaveText('Upper A');
+  await expect(page.getByLabel('Weight in kg').nth(0)).toHaveValue('62.5');
+  await expect(page.getByLabel('Reps', { exact: true }).nth(0)).toHaveValue('10');
+  await expect(page.getByLabel('Reps in reserve').nth(0)).toHaveValue('2');
+  await expect(page.getByLabel('Weight in kg').nth(1)).toHaveValue('60');
+  await expect(page.locator('.set.done')).toHaveCount(1);
+});
+
+test('finishing with nothing done saves nothing and keeps the rotation', async ({ page }) => {
+  await startSession(page, 'Upper A');
+  await page.getByRole('button', { name: 'Finish workout' }).click();
+  const saved = await stored(page);
+  expect(saved.logs).toHaveLength(0);
+  expect(saved.next_session).toBe(0);
+  await expect(page.locator('section.card.next h2')).toContainText('Upper A');
+});
+
+test('discarding needs a second tap', async ({ page }) => {
+  await startSession(page, 'Upper A');
+  await logSet(page, 0, { kg: 60, reps: 8 });
+  await page.getByRole('button', { name: 'Discard' }).click();
+  await expect(page.getByRole('button', { name: 'Tap again to discard' })).toBeVisible();
+  expect((await stored(page)).active).not.toBeNull();
+  await page.getByRole('button', { name: 'Tap again to discard' }).click();
+  const saved = await stored(page);
+  expect(saved.active).toBeNull();
+  expect(saved.logs).toHaveLength(0);
+  await expect(page.locator('.rest')).toHaveCount(0);
+});
+
+test('rotation wraps back to the first session', async ({ page }) => {
+  await makePlan(page, { days: 2 });
+  for (const name of ['Full Body A', 'Full Body B']) {
+    await startSession(page, name);
+    await logSet(page, 0, { kg: 40, reps: 10 });
+    await page.getByRole('button', { name: 'Finish workout' }).click();
+  }
+  expect((await stored(page)).next_session).toBe(0);
+  await expect(page.locator('section.card.next h2')).toContainText('Full Body A');
+});
+
+test('any session can be started, and weights pre-fill from last time', async ({ page }) => {
+  await startSession(page, 'Upper A');
+  await logSet(page, 0, { kg: 80, reps: 8, rir: 2 });
+  await logSet(page, 1, { kg: 80, reps: 7, rir: 1 });
+  await page.getByRole('button', { name: 'Finish workout' }).click();
+  await startSession(page, 'Upper A');
+  await expect(page.locator('.last').first()).toHaveText('Last time: 80 kg × 8, 80 kg × 7');
+  const kg = page.locator('main section.card').first().getByLabel('Weight in kg');
+  await expect(kg.nth(0)).toHaveValue('80');
+  await expect(kg.nth(2)).toHaveValue('80');
+  await page.getByRole('button', { name: 'Finish workout' }).click();
+  // Starting the last session out of order still moves the rotation on from it.
+  await startSession(page, 'Lower B');
+  await logSet(page, 0, { kg: 100, reps: 6 });
+  await page.getByRole('button', { name: 'Finish workout' }).click();
+  expect((await stored(page)).next_session).toBe(0);
+});
+
+test('finishing shows a summary, and a heavier lift counts as a record', async ({ page }) => {
+  await startSession(page, 'Upper A');
+  await logSet(page, 0, { kg: 60, reps: 8, rir: 2 });
+  await logSet(page, 1, { kg: 60, reps: 8, rir: 2 });
+  await page.getByRole('button', { name: 'Finish workout' }).click();
+  const summary = page.locator('section.summary');
+  const tile = (label) => summary.locator('.tile', { hasText: label }).locator('.v');
+  await expect(summary.getByRole('heading', { name: 'Workout complete' })).toBeVisible();
+  await expect(summary).toContainText('Upper A · your 1st workout');
+  await expect(tile('Sets')).toHaveText('2');
+  await expect(tile('Kg lifted')).toHaveText('960');
+  // A first attempt has nothing to beat.
+  await expect(tile('Records')).toHaveText('0');
+  await expect(summary.locator('ul.prs')).toHaveCount(0);
+  await summary.getByRole('button', { name: 'Done' }).click();
+  await expect(summary).toHaveCount(0);
+
+  await startSession(page, 'Upper A');
+  await logSet(page, 0, { kg: 65, reps: 8, rir: 2 });
+  await page.getByRole('button', { name: 'Finish workout' }).click();
+  await expect(summary).toContainText('your 2nd workout');
+  await expect(tile('Records')).toHaveText('1');
+  await expect(summary.locator('ul.prs li')).toHaveText(/Bench Press\s*est\. max 87 kg/);
+});
+
+test('the workout header tracks sets, volume and the current exercise', async ({ page }) => {
+  await startSession(page, 'Upper A');
+  const cards = page.locator('main section.ex-card');
+  const total = await page.getByRole('button', { name: 'Mark set done' }).count();
+  await expect(page.locator('.wk-stats')).toContainText(`0/${total}`);
+  await expect(cards.first()).toHaveClass(/current/);
+  for (let i = 0; i < 3; i++) await logSet(page, i, { kg: 50, reps: 10 });
+  await expect(page.locator('.wk-stats')).toContainText(`3/${total}`);
+  await expect(page.locator('.wk-stats')).toContainText('1,500 kg');
+  // The first exercise is done, so the highlight moves on.
+  await expect(cards.first()).toHaveClass(/complete/);
+  await expect(cards.first().locator('.count')).toHaveText('3/3');
+  await expect(cards.nth(1)).toHaveClass(/current/);
+  await expect(page.getByRole('button', { name: 'Mark set done' }).first()).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByRole('button', { name: 'Finish workout' })).not.toHaveClass(/shimmer/);
+});

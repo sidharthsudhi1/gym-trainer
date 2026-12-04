@@ -1,0 +1,112 @@
+import { test as base, expect } from '@playwright/test';
+
+// Every test fails on a console error or uncaught exception (a wasm panic shows up
+// as one), unless the test lists it in `allowedErrors`.
+export const test = base.extend({
+  allowedErrors: [[], { option: true }],
+  page: async ({ page, allowedErrors }, use) => {
+    const errors = [];
+    page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`));
+    page.on('console', (m) => {
+      if (m.type() === 'error') errors.push(`console: ${m.text()}`);
+    });
+    await use(page);
+    const unexpected = errors.filter((e) => !allowedErrors.some((re) => re.test(e)));
+    expect(unexpected, 'console errors or exceptions').toEqual([]);
+  },
+});
+export { expect };
+
+export const EQUIPMENT = ['Barbell', 'Dumbbells', 'Cable station', 'Machines', 'Pull-up bar', 'Bench'];
+
+export async function open(page, path = '/') {
+  await page.goto(path);
+  await expect(page.locator('nav.tabs button')).toHaveCount(4);
+}
+
+export const tab = (page, name) => page.locator('nav.tabs button', { hasText: name }).click();
+
+export async function makePlan(page, { goal, days, minutes, sets, equipment } = {}) {
+  await tab(page, 'Plan');
+  // Once a plan exists, the setup form folds away behind an Edit button.
+  const edit = page.locator('.setup-head button[aria-expanded="false"]');
+  if (await edit.count()) await edit.click();
+  if (goal) await page.getByLabel('Goal').selectOption(goal);
+  if (days) await page.getByLabel('Days per week').selectOption(String(days));
+  if (minutes) await page.getByLabel('Session length').selectOption(String(minutes));
+  if (sets) await page.getByLabel(/Weekly hard sets/).fill(String(sets));
+  if (equipment) {
+    for (const name of EQUIPMENT) {
+      const box = page.getByLabel(name, { exact: true });
+      if (equipment.includes(name)) await box.check();
+      else await box.uncheck();
+    }
+  }
+  await page.getByRole('button', { name: 'Make my plan' }).click();
+  await expect(page.getByRole('heading', { name: 'Weekly volume' })).toBeVisible();
+}
+
+export const stored = (page) => page.evaluate(() => JSON.parse(localStorage.getItem('gym-trainer')));
+
+/** Replaces saved data, then reloads so the app starts from it. */
+export async function seed(page, data) {
+  await page.evaluate((json) => localStorage.setItem('gym-trainer', json), JSON.stringify(data));
+  await page.reload();
+  await expect(page.locator('nav.tabs button')).toHaveCount(4);
+}
+
+/** Starts the session card whose heading starts with `name`. */
+export async function startSession(page, name) {
+  await tab(page, 'Workout');
+  const card = page.locator('main section.card').filter({ has: page.locator('h2', { hasText: name }) });
+  await card.getByRole('button', { name: 'Start' }).click();
+  await expect(page.locator('h2.page')).toHaveText(name);
+}
+
+/** Fills one set row and ticks it. */
+export async function logSet(page, index, { kg, reps, rir }) {
+  if (kg !== undefined) await page.getByLabel('Weight in kg').nth(index).fill(String(kg));
+  if (reps !== undefined) await page.getByLabel('Reps', { exact: true }).nth(index).fill(String(reps));
+  if (rir !== undefined) await page.getByLabel('Reps in reserve').nth(index).fill(String(rir));
+  await page.getByRole('button', { name: 'Mark set done' }).nth(index).click();
+}
+
+export const planned = (id, extra = {}) => ({
+  exercise_id: id,
+  sets: 3,
+  rep_min: 6,
+  rep_max: 10,
+  rir_min: 1,
+  rir_max: 3,
+  rest_s: 120,
+  ...extra,
+});
+
+export const workout = (started_ms, exercises, name = 'Upper A') => ({
+  started_ms,
+  session_index: 0,
+  session_name: name,
+  exercises: exercises.map(([id, sets]) => ({
+    planned: planned(id),
+    sets: sets.map(([weight_kg, reps, rir]) => ({ weight_kg, reps, rir, done: true })),
+  })),
+});
+
+export const data = (extra = {}) => ({
+  version: 1,
+  settings: {
+    goal: 'Hypertrophy',
+    days: 4,
+    session_minutes: 60,
+    weekly_sets: 10,
+    equipment: ['Barbell', 'Dumbbell', 'Cable', 'Machine', 'PullUpBar', 'Bench'],
+  },
+  plan: null,
+  next_session: 0,
+  logs: [],
+  active: null,
+  last_backup_ms: null,
+  ...extra,
+});
+
+export const DAY = 24 * 60 * 60 * 1000;

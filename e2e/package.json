@@ -1,0 +1,14 @@
+{
+  "name": "gym-trainer-e2e",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "build": "cd ../app && trunk build --release && trunk build --release --public-url /gym-trainer/ --dist ../e2e/.subpath/gym-trainer",
+    "test": "playwright test"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "4.14.1",
+    "@playwright/test": "1.65.2"
+  }
+}
