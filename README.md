@@ -1,0 +1,73 @@
+# Gym Trainer
+
+An offline-first workout app (PWA) written in Rust. It builds a weekly training plan from the research on muscle growth and strength, logs your sets with a rest timer, and tracks weekly volume per muscle. No server, no account, no running cost: your data stays on your phone.
+
+## The rules it follows
+
+| Rule | Source |
+|---|---|
+| Every muscle trained at least twice a week | [ACSM 2026 position stand](https://acsm.org/resistance-training-guidelines-update-2026/) |
+| 10 to 20 hard sets per muscle per week; gains flatten past roughly 12 to 20 | [Pelland et al., dose-response meta-regression](https://sportrxiv.org/index.php/server/preprint/download/460/967/908) |
+| Sets end 0 to 3 reps short of failure; failure is not required | [Refalo et al. 2023](https://pmc.ncbi.nlm.nih.gov/articles/PMC9935748/) |
+| Strength goal: heavy main lifts (about 80%+ of 1RM) for 3 sets | ACSM 2026 |
+| Rest at least 90 s; heavy strength sets rest 3 min | [Singer et al. 2024](https://www.frontiersin.org/articles/10.3389/fspor.2024.1429789/full) |
+
+Weekly volume uses the fractional method: a set counts fully for its main muscle and half for each helper muscle. When the chosen days, session length or equipment can't meet a target, the plan says which muscle falls short and by how much.
+
+## Layout
+
+```
+engine/   Pure Rust: exercise catalogue, plan generator, volume, workout log, backup format
+app/      Leptos UI compiled to WebAssembly with Trunk, plus manifest, service worker, icons
+```
+
+All training logic lives in `engine`, so it is tested natively with `cargo test` and no browser.
+
+## Build and run
+
+Needs rustup with the WebAssembly target, and Trunk:
+
+```sh
+brew install rustup trunk
+rustup default stable
+rustup target add wasm32-unknown-unknown
+```
+
+Then:
+
+```sh
+cargo test -p engine              # the training rules
+cd app && trunk serve             # dev server on http://127.0.0.1:8080
+cd app && trunk build --release   # static site in app/dist
+```
+
+To try it on your phone over the same Wi-Fi, run `trunk serve --address 0.0.0.0` and open `http://<your-mac-ip>:8080`. Offline mode needs HTTPS, so it only starts working once the site is deployed.
+
+## Tests
+
+```sh
+cargo test -p engine          # rules: unit tests, every settings combination, edge cases
+cd e2e && npm install && npx playwright install chromium webkit
+npm run build && npm test     # app in Android Chrome and iPhone Safari engines
+```
+
+The browser suite covers planning, logging, the rest timer, workout summaries and records, progress, backup and import, offline use, updates, a subpath deploy, accessibility (axe, WCAG 2.1 AA), reduced motion, small screens, two open copies, memory and two years of history on a slowed CPU.
+
+## Deploy for free
+
+`app/dist` is a plain static site, so any free static host works (Cloudflare Pages, GitHub Pages, Netlify). They all serve HTTPS, which the service worker needs. If the site lives under a subpath, such as a GitHub Pages project site, build with `trunk build --release --public-url /<repo-name>/`.
+
+## Install on a phone
+
+- iPhone: open the site in Safari, tap Share, then Add to Home Screen.
+- Android: open the site in Chrome and tap Install app.
+
+Data lives in that phone's browser storage. Export a backup from the Data tab every week or two, because phones can clear website data.
+
+## Credits
+
+Icons are drawn after [Lucide](https://lucide.dev/license) (ISC licence). The rest timer ring, number counters, confetti, fade-in and button shimmer are rewrites of [Magic UI](https://github.com/magicuidesign/magicui/blob/main/LICENSE.md) components (MIT licence) in Leptos and plain CSS. They all stand still when the phone asks for reduced motion.
+
+## Licence
+
+MIT. See [LICENSE](LICENSE).
