@@ -9,7 +9,8 @@ use engine::data::AppData;
 use engine::log::{
     SetLog, WorkoutLog, fmt_kg, fmt_set, last_sets, personal_records, sets_done, volume_kg,
 };
-use engine::program::fmt_rest;
+use engine::program::{PlannedExercise, fmt_rest};
+use engine::progression::{Step, next_target};
 use leptos::{html::Input, prelude::*};
 use std::time::Duration;
 
@@ -34,6 +35,16 @@ fn ordinal(n: usize) -> String {
         _ => "th",
     };
     format!("{n}{suffix}")
+}
+
+/// "3 × 9 · 60 kg" from the progression target, or "3 × 6–10" before any history.
+fn preview_dose(pe: &PlannedExercise, logs: &[WorkoutLog]) -> String {
+    let t = next_target(pe, logs);
+    match t.step {
+        Step::Start => format!("{} × {}–{}", pe.sets, pe.rep_min, pe.rep_max),
+        _ if t.weight_kg > 0.0 => format!("{} × {} · {} kg", pe.sets, t.reps, fmt_kg(t.weight_kg)),
+        _ => format!("{} × {}", pe.sets, t.reps),
+    }
 }
 
 fn total_sets(w: &WorkoutLog) -> usize {
@@ -198,7 +209,7 @@ fn SessionPicker() -> impl IntoView {
                                         {ex.map_or("Unknown exercise", |e| e.name)}
                                         <small>{ex.map(|e| e.primary.name())}</small>
                                     </span>
-                                    <span class="muted">{format!("{} × {}–{}", pe.sets, pe.rep_min, pe.rep_max)}</span>
+                                    <span class="muted">{preview_dose(pe, &d.logs)}</span>
                                 </li>
                             }
                         })
@@ -399,7 +410,7 @@ fn ActiveWorkout() -> impl IntoView {
 #[component]
 fn ExerciseCard(ei: usize, n: usize, current: Memo<Option<usize>>) -> impl IntoView {
     let state = expect_context::<RwSignal<AppData>>();
-    let (planned, last) = state.with_untracked(|d| {
+    let (planned, last, aim) = state.with_untracked(|d| {
         let planned = d
             .active
             .as_ref()
@@ -409,7 +420,10 @@ fn ExerciseCard(ei: usize, n: usize, current: Memo<Option<usize>>) -> impl IntoV
             .as_ref()
             .and_then(|p| last_sets(&d.logs, &p.exercise_id))
             .map(|sets| sets.iter().map(fmt_set).collect::<Vec<_>>().join(", "));
-        (planned, last)
+        let aim = planned
+            .as_ref()
+            .map(|p| next_target(p, &d.logs).describe(p));
+        (planned, last, aim)
     });
     let Some(planned) = planned else {
         return ().into_any();
@@ -470,6 +484,7 @@ fn ExerciseCard(ei: usize, n: usize, current: Memo<Option<usize>>) -> impl IntoV
             </div>
             <p class="muted">{target}</p>
             {last.map(|l| view! { <p class="last">"Last time: " {l}</p> })}
+            {aim.map(|t| view! { <p class="target">{t}</p> })}
             <div class="set head">
                 <span>"Set"</span>
                 <span>"kg"</span>

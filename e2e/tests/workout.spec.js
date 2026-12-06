@@ -1,4 +1,4 @@
-import { test, expect, open, tab, makePlan, stored, startSession, logSet } from './helpers.js';
+import { test, expect, open, tab, makePlan, stored, seed, startSession, logSet } from './helpers.js';
 
 const firstSets = async (page) => (await stored(page)).active.exercises[0].sets;
 
@@ -187,4 +187,46 @@ test('the workout header tracks sets, volume and the current exercise', async ({
   await expect(cards.nth(1)).toHaveClass(/current/);
   await expect(page.getByRole('button', { name: 'Mark set done' }).first()).toHaveAttribute('aria-pressed', 'true');
   await expect(page.getByRole('button', { name: 'Finish workout' })).not.toHaveClass(/shimmer/);
+});
+
+test.describe('auto progression', () => {
+  const firstTarget = (page) => page.locator('main section.ex-card').first().locator('.target');
+
+  test('a first attempt asks for a starting weight', async ({ page }) => {
+    await startSession(page, 'Upper A');
+    await expect(firstTarget(page)).toHaveText('First time: pick a weight you can lift 6–10 times with 1–3 reps left in reserve.');
+  });
+
+  test('every set at the top of the range adds weight next time', async ({ page }) => {
+    await startSession(page, 'Upper A');
+    for (let i = 0; i < 3; i++) await logSet(page, i, { kg: 60, reps: 10, rir: 2 });
+    await page.getByRole('button', { name: 'Finish workout' }).click();
+    await expect(page.locator('section.card.next')).toBeVisible();
+    await startSession(page, 'Upper A');
+    await expect(page.getByLabel('Weight in kg').first()).toHaveValue('62.5');
+    await expect(firstTarget(page)).toHaveText('Target: 62.5 kg × 6. Up 2.5 kg: every set reached 10 last time.');
+  });
+
+  test('inside the range keeps the weight and adds a rep', async ({ page }) => {
+    await startSession(page, 'Upper A');
+    await logSet(page, 0, { kg: 60, reps: 8, rir: 2 });
+    await page.getByRole('button', { name: 'Finish workout' }).click();
+    await startSession(page, 'Upper A');
+    await expect(page.getByLabel('Weight in kg').first()).toHaveValue('60');
+    await expect(firstTarget(page)).toHaveText('Target: 60 kg × 9, one more rep than last time.');
+  });
+
+  test('the next-up card previews the targets', async ({ page }) => {
+    const saved = await stored(page);
+    const bench = saved.plan.sessions[0].exercises[0];
+    saved.logs = [{
+      started_ms: Date.now() - 86_400_000,
+      session_index: 0,
+      session_name: 'Upper A',
+      exercises: [{ planned: bench, sets: [{ weight_kg: 60, reps: 8, rir: 2, done: true }] }],
+    }];
+    await seed(page, saved);
+    await tab(page, 'Workout');
+    await expect(page.locator('section.card.next ul.preview li').first()).toContainText('3 × 9 · 60 kg');
+  });
 });
