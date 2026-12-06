@@ -1,5 +1,7 @@
 //! Everything the app stores, plus JSON backup and restore.
 
+use crate::block::{BlockWeek, block_week};
+use crate::body::BodyEntry;
 use crate::log::WorkoutLog;
 use crate::memory::CoachMemory;
 use crate::program::{Plan, Settings};
@@ -32,6 +34,12 @@ pub struct AppData {
     /// Merging takes those from whichever copy changed last.
     #[serde(default)]
     pub updated_ms: i64,
+    /// Start times of deleted workouts, so merging doesn't bring them back.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub deleted_logs: Vec<i64>,
+    /// Bodyweight and measurements.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub body: Vec<BodyEntry>,
 }
 
 impl Default for AppData {
@@ -46,6 +54,8 @@ impl Default for AppData {
             last_backup_ms: None,
             coach: CoachMemory::default(),
             updated_ms: 0,
+            deleted_logs: Vec::new(),
+            body: Vec::new(),
         }
     }
 }
@@ -77,12 +87,35 @@ impl AppData {
         .expect("app data always serialises")
     }
 
+    /// Where `this_week` falls in the plan's training block.
+    pub fn block(&self, this_week: i64) -> Option<BlockWeek> {
+        let plan = self.plan.as_ref()?;
+        block_week(plan.start_week, this_week, self.settings.block_weeks)
+    }
+
+    /// Makes this week the deload week of the block.
+    pub fn deload_now(&mut self, this_week: i64) {
+        let weeks = i64::from(self.settings.block_weeks);
+        if let Some(plan) = self.plan.as_mut() {
+            plan.start_week = this_week - (weeks - 1);
+        }
+    }
+
+    /// Starts a new block this week.
+    pub fn new_block(&mut self, this_week: i64) {
+        if let Some(plan) = self.plan.as_mut() {
+            plan.start_week = this_week;
+        }
+    }
+
     pub fn start_workout(
         &mut self,
         session_index: usize,
         now_ms: i64,
+        this_week: i64,
         readiness: Option<crate::log::Readiness>,
     ) {
+        let deload = self.block(this_week).is_some_and(BlockWeek::deload);
         let Some(session) = self
             .plan
             .as_ref()
@@ -96,7 +129,20 @@ impl AppData {
             &self.logs,
             now_ms,
             readiness,
+            deload,
         ));
+    }
+
+    /// Swaps `from` for `to` everywhere in the plan, and in plans made later.
+    pub fn swap_in_plan(&mut self, from: &str, to: &str) {
+        if let Some(plan) = self.plan.as_mut() {
+            for pe in plan.sessions.iter_mut().flat_map(|s| &mut s.exercises) {
+                if pe.exercise_id == from {
+                    pe.exercise_id = to.to_string();
+                }
+            }
+        }
+        self.settings.record_swap(from, to);
     }
 
     /// Swaps exercise `ei` of the workout in progress. With `for_good`, the
@@ -114,15 +160,48 @@ impl AppData {
             return;
         };
         w.swap(ei, exercise_id, &self.logs);
-        if for_good
-            && let Some(pe) = self
-                .plan
-                .as_mut()
-                .and_then(|p| p.sessions.get_mut(w.session_index))
-                .and_then(|s| s.exercises.iter_mut().find(|pe| pe.exercise_id == plan_id))
-        {
-            pe.exercise_id = exercise_id.to_string();
+        if for_good {
             w.exercises[ei].swapped_from = None;
+            self.swap_in_plan(&plan_id, exercise_id);
+        }
+    }
+
+    /// Replaces a finished workout with an edited copy (matched by start
+    /// time). Sets left at 0 reps are dropped; with none left, the workout goes.
+    pub fn edit_log(&mut self, mut edited: WorkoutLog, now_ms: i64) {
+        for e in &mut edited.exercises {
+            e.sets.retain(|s| s.reps > 0);
+        }
+        edited.exercises.retain(|e| !e.sets.is_empty());
+        if edited.exercises.is_empty() {
+            self.delete_log(edited.started_ms);
+            return;
+        }
+        if let Some(w) = self
+            .logs
+            .iter_mut()
+            .find(|w| w.started_ms == edited.started_ms)
+        {
+            edited.edited_ms = now_ms;
+            *w = edited;
+        }
+    }
+
+    pub fn delete_log(&mut self, started_ms: i64) {
+        let before = self.logs.len();
+        self.logs.retain(|w| w.started_ms != started_ms);
+        if self.logs.len() < before && !self.deleted_logs.contains(&started_ms) {
+            self.deleted_logs.push(started_ms);
+        }
+    }
+
+    pub fn add_body(&mut self, entry: BodyEntry) {
+        self.body.push(entry);
+    }
+
+    pub fn delete_body(&mut self, id: &str) {
+        if let Some(e) = self.body.iter_mut().find(|e| e.id == id) {
+            e.deleted = true;
         }
     }
 
@@ -158,7 +237,7 @@ mod tests {
     #[test]
     fn finishing_keeps_done_sets_and_advances_rotation() {
         let mut data = with_plan();
-        data.start_workout(0, 1_000, None);
+        data.start_workout(0, 1_000, 0, None);
         let first = &mut data.active.as_mut().unwrap().exercises[0].sets[0];
         first.weight_kg = 80.0;
         first.reps = 8;
@@ -174,7 +253,7 @@ mod tests {
     #[test]
     fn empty_workout_is_dropped() {
         let mut data = with_plan();
-        data.start_workout(2, 1_000, None);
+        data.start_workout(2, 1_000, 0, None);
         data.finish_workout();
         assert!(data.logs.is_empty());
         assert_eq!(data.next_session, 0);
@@ -183,14 +262,14 @@ mod tests {
     #[test]
     fn next_workout_starts_from_last_weight() {
         let mut data = with_plan();
-        data.start_workout(0, 1_000, None);
+        data.start_workout(0, 1_000, 0, None);
         let first = &mut data.active.as_mut().unwrap().exercises[0].sets[0];
         first.weight_kg = 82.5;
         first.reps = 8;
         first.done = true;
         data.finish_workout();
         // Same session again, so the same first exercise.
-        data.start_workout(0, 2_000, None);
+        data.start_workout(0, 2_000, 0, None);
         assert_eq!(data.active.unwrap().exercises[0].sets[0].weight_kg, 82.5);
     }
 
@@ -198,7 +277,7 @@ mod tests {
     fn sets_start_on_target_and_a_rough_day_drops_one() {
         use crate::log::{Feel, Readiness};
         let mut data = with_plan();
-        data.start_workout(0, 1_000, None);
+        data.start_workout(0, 1_000, 0, None);
         let w = data.active.take().unwrap();
         let pe = &data.plan.as_ref().unwrap().sessions[0].exercises[0];
         assert_eq!(w.exercises[0].sets.len(), usize::from(pe.sets));
@@ -210,7 +289,7 @@ mod tests {
             energy: Feel::Okay,
             soreness: Feel::Poor,
         };
-        data.start_workout(0, 1_000, Some(rough));
+        data.start_workout(0, 1_000, 0, Some(rough));
         let w = data.active.take().unwrap();
         assert_eq!(w.readiness, Some(rough));
         for (e, pe) in w
@@ -239,7 +318,7 @@ mod tests {
             .exercise_id
             .clone();
         let alt = crate::catalog::alternatives(&old, &data.settings.equipment)[0].id;
-        data.start_workout(0, 1_000, None);
+        data.start_workout(0, 1_000, 0, None);
         data.swap_exercise(0, alt, false);
         let e = &data.active.as_ref().unwrap().exercises[0];
         assert_eq!(e.planned.exercise_id, alt);
@@ -277,7 +356,7 @@ mod tests {
     #[test]
     fn backup_round_trips() {
         let mut data = with_plan();
-        data.start_workout(0, 1_000, None);
+        data.start_workout(0, 1_000, 0, None);
         let restored = AppData::from_json(&data.to_json()).unwrap();
         assert_eq!(restored, data);
     }
@@ -295,5 +374,105 @@ mod tests {
         assert!(AppData::from_json("not json").is_err());
         assert!(AppData::from_json("{}").is_err());
         assert!(AppData::from_json(r#"{"version": 99}"#).is_err());
+    }
+
+    #[test]
+    fn a_deload_week_halves_sets_lightens_the_load_and_does_not_steer_progression() {
+        let mut data = with_plan();
+        data.new_block(100);
+        // A week of normal training, logged at 100 kg.
+        data.start_workout(0, 1_000, 100, None);
+        let w = data.active.as_mut().unwrap();
+        assert!(!w.deload);
+        let planned = w.exercises[0].planned.clone();
+        for s in &mut w.exercises[0].sets {
+            s.weight_kg = 100.0;
+            s.reps = planned.rep_min;
+            s.done = true;
+        }
+        data.finish_workout();
+
+        data.deload_now(101);
+        assert!(data.block(101).unwrap().deload());
+        data.start_workout(0, 2_000, 101, None);
+        let w = data.active.as_ref().unwrap();
+        assert!(w.deload);
+        let e = &w.exercises[0];
+        assert_eq!(usize::from(planned.sets.div_ceil(2)), e.sets.len());
+        assert_eq!(e.planned.rir_min, planned.rir_min + 2);
+        // Next target would be 100 kg; the deload asks for 10% less on a real plate step.
+        assert_eq!(e.sets[0].weight_kg, 90.0);
+        for s in &mut data.active.as_mut().unwrap().exercises[0].sets {
+            s.done = true;
+        }
+        data.finish_workout();
+        // After the deload, the next target ignores the lighter week.
+        data.new_block(102);
+        data.start_workout(0, 3_000, 102, None);
+        let w = data.active.as_ref().unwrap();
+        assert!(!w.deload);
+        assert_eq!(w.exercises[0].sets[0].weight_kg, 100.0);
+    }
+
+    #[test]
+    fn editing_a_finished_workout_drops_empty_sets_and_deleting_leaves_a_marker() {
+        let mut data = with_plan();
+        data.start_workout(0, 1_000, 0, None);
+        for s in &mut data.active.as_mut().unwrap().exercises[0].sets {
+            s.weight_kg = 60.0;
+            s.reps = 8;
+            s.done = true;
+        }
+        data.finish_workout();
+        let mut copy = data.logs[0].clone();
+        copy.exercises[0].sets[0].weight_kg = 62.5;
+        copy.exercises[0].sets[1].reps = 0;
+        let sets = copy.exercises[0].sets.len();
+        data.edit_log(copy, 5_000);
+        let w = &data.logs[0];
+        assert_eq!(w.edited_ms, 5_000);
+        assert_eq!(w.exercises[0].sets.len(), sets - 1);
+        assert_eq!(w.exercises[0].sets[0].weight_kg, 62.5);
+
+        // Clearing every set deletes the workout.
+        let mut empty = data.logs[0].clone();
+        for s in &mut empty.exercises[0].sets {
+            s.reps = 0;
+        }
+        data.edit_log(empty, 6_000);
+        assert!(data.logs.is_empty());
+        assert_eq!(data.deleted_logs, [1_000]);
+        // Deleting something that isn't there leaves no marker.
+        data.delete_log(42);
+        assert_eq!(data.deleted_logs, [1_000]);
+    }
+
+    #[test]
+    fn swapping_in_the_plan_changes_every_session_and_later_plans() {
+        let mut data = with_plan();
+        let first = data.plan.as_ref().unwrap().sessions[0].exercises[0]
+            .exercise_id
+            .clone();
+        let alt = crate::catalog::alternatives(&first, &data.settings.equipment)[0].id;
+        data.swap_in_plan(&first, alt);
+        let plan = data.plan.as_ref().unwrap();
+        assert!(
+            plan.sessions
+                .iter()
+                .flat_map(|s| &s.exercises)
+                .all(|pe| pe.exercise_id != first)
+        );
+        assert_eq!(
+            data.settings.swaps.get(&first).map(String::as_str),
+            Some(alt)
+        );
+        let again = crate::program::generate(&data.settings);
+        assert!(
+            again
+                .sessions
+                .iter()
+                .flat_map(|s| &s.exercises)
+                .all(|pe| pe.exercise_id != first)
+        );
     }
 }

@@ -44,12 +44,13 @@ pub fn increment_kg(exercise_id: &str) -> f32 {
 }
 
 /// Completed working sets for this exercise in the most recent workouts,
-/// newest first. Warm-ups and drop sets are left out: they are meant to be
-/// lighter, so they say nothing about the working weight.
+/// newest first. Warm-ups, drop sets and deload weeks are left out: they are
+/// meant to be lighter, so they say nothing about the working weight.
 fn recent_sets(history: &[WorkoutLog], exercise_id: &str) -> Vec<Vec<SetLog>> {
     history
         .iter()
         .rev()
+        .filter(|w| !w.deload)
         .filter_map(|w| {
             w.exercises
                 .iter()
@@ -192,6 +193,8 @@ mod tests {
                 swapped_from: None,
             }],
             readiness: None,
+            deload: false,
+            edited_ms: 0,
         }
     }
 

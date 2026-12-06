@@ -3,7 +3,7 @@
 //! exchange is saved in the app data (so it is backed up and survives a
 //! reload), and after each answer the coach updates its notes.
 
-use crate::{fmt_date, now_ms};
+use crate::{fmt_date, local_week, now_ms};
 use engine::data::AppData;
 use engine::memory::{ChatMessage, Speaker};
 use leptos::prelude::*;
@@ -139,7 +139,9 @@ impl Coach {
                 serde_json::json!({ "role": role, "content": content.chars().take(MESSAGE_CHARS).collect::<String>() })
             })
             .collect();
-        let context = state.with_untracked(|d| engine::coach::context(d, now_ms(), &fmt_date));
+        let context = state.with_untracked(|d| {
+            engine::coach::context(d, now_ms(), local_week(now_ms()), &fmt_date)
+        });
         let body =
             serde_json::json!({ "mode": mode.as_str(), "context": context, "messages": messages })
                 .to_string();

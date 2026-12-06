@@ -40,6 +40,14 @@ test.describe('accessibility (Chromium)', () => {
         }
       };
       await scan('plan');
+      await page.getByRole('button', { name: 'Edit', exact: true }).click();
+      await page.getByLabel('Knees').check();
+      await page.getByLabel('Chest', { exact: true }).check();
+      await scan('setup with focus and spared joints');
+      await page.getByRole('button', { name: 'Hide' }).click();
+      await page.getByRole('button', { name: /^Swap / }).first().click();
+      await scan('swap sheet');
+      await page.getByRole('dialog', { name: 'Swap exercise' }).getByRole('button', { name: 'Close' }).click();
       await tab(page, 'Today');
       await page.getByRole('button', { name: 'Start workout' }).click();
       const check = page.getByRole('dialog', { name: 'How do you feel?' });
@@ -69,8 +77,19 @@ test.describe('accessibility (Chromium)', () => {
       await expect(page.locator('section.summary .tile').first()).toBeVisible();
       await scan('workout summary');
       await tab(page, 'Progress');
-      await page.locator('details summary').first().click();
-      await scan('progress');
+      await scan('progress overview');
+      await page.getByRole('button', { name: /^Edit / }).first().click();
+      await scan('edit workout sheet');
+      await page.getByRole('dialog', { name: 'Edit workout' }).getByRole('button', { name: 'Close' }).click();
+      await page.getByRole('button', { name: 'Lifts', exact: true }).click();
+      await page.locator('button.lift').first().click();
+      await scan('lift page');
+      await page.getByRole('button', { name: 'Body', exact: true }).click();
+      for (const kg of ['80.5', '80']) {
+        await page.getByLabel('Value in kg').fill(kg);
+        await page.getByRole('button', { name: 'Add', exact: true }).click();
+      }
+      await scan('body');
       await settings(page);
       const backup = JSON.stringify(await stored(page));
       await page.locator('input[type=file]').setInputFiles({ name: 'b.json', mimeType: 'application/json', buffer: Buffer.from(backup) });
@@ -179,7 +198,7 @@ test.describe('performance (Chromium, phone-speed CPU)', () => {
 
     const t1 = Date.now();
     await tab(page, 'Progress');
-    await expect(page.locator('details').first()).toBeVisible();
+    await expect(page.locator('ul.workouts li').first()).toBeVisible();
     const progressMs = Date.now() - t1;
 
     const perWorkout = chars / workouts;

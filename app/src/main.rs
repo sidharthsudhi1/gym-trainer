@@ -145,6 +145,14 @@ fn main() {
 #[component]
 fn App() -> impl IntoView {
     let state = RwSignal::new(storage::load());
+    // A plan made before training blocks existed starts its first block now.
+    state.update_untracked(|d| {
+        if let Some(plan) = d.plan.as_mut()
+            && plan.start_week == 0
+        {
+            plan.start_week = local_week(now_ms());
+        }
+    });
     provide_context(state);
     let sync = sync::Sync::new(state.with_untracked(|d| d.changed_last_key()));
     provide_context(sync);

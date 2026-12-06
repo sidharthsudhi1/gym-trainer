@@ -19,7 +19,6 @@ fn equipment_sets() -> Vec<Vec<Equipment>> {
 fn check(s: &Settings, plan: &Plan) {
     let ctx = format!("{s:?}");
     let cap = u32::from(s.session_minutes.clamp(30, 120)) * 60;
-    let target = f32::from(s.weekly_sets.clamp(10, 20));
     assert_eq!(
         plan.sessions.len(),
         usize::from(s.days.clamp(2, 6)),
@@ -41,8 +40,8 @@ fn check(s: &Settings, plan: &Plan) {
         for pe in &session.exercises {
             let ex = exercise(&pe.exercise_id).expect("plan uses catalogue ids");
             assert!(
-                ex.equipment.iter().all(|q| s.equipment.contains(q)),
-                "{ctx}: {} needs equipment not owned",
+                s.allows(ex),
+                "{ctx}: {} needs equipment not owned or strains a spared joint",
                 ex.id
             );
             assert!(
@@ -76,7 +75,7 @@ fn check(s: &Settings, plan: &Plan) {
     let volume = plan_volume(&plan.sessions);
     let frequency = plan_frequency(&plan.sessions);
     for m in Muscle::ALL {
-        let short = sets(&volume, m) < target;
+        let short = sets(&volume, m) < s.target(m);
         let rare = frequency.get(&m).copied().unwrap_or(0) < 2;
         // A warning appears exactly when a target is missed.
         let named = plan
@@ -121,6 +120,7 @@ fn every_combination_gives_a_valid_honest_plan() {
                             session_minutes,
                             weekly_sets,
                             equipment: equipment.clone(),
+                            ..Settings::default()
                         };
                         let plan = generate(&s);
                         check(&s, &plan);
@@ -132,6 +132,36 @@ fn every_combination_gives_a_valid_honest_plan() {
         }
     }
     assert_eq!(plans, 64 * 2 * 5 * 6 * 3);
+}
+
+#[test]
+fn spared_joints_and_focus_muscles_keep_plans_valid_and_honest() {
+    let focuses = std::iter::once(None).chain(Muscle::ALL.map(Some));
+    for focus in focuses {
+        for mask in 0u8..32 {
+            let spare: Vec<Joint> = Joint::ALL
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| mask & (1 << i) != 0)
+                .map(|(_, &j)| j)
+                .collect();
+            for (days, equipment) in [
+                (3, vec![]),
+                (4, Equipment::ALL.to_vec()),
+                (6, vec![Equipment::Dumbbell]),
+            ] {
+                let s = Settings {
+                    days,
+                    equipment,
+                    spare: spare.clone(),
+                    focus: focus.into_iter().collect(),
+                    weekly_sets: 15,
+                    ..Settings::default()
+                };
+                check(&s, &generate(&s));
+            }
+        }
+    }
 }
 
 #[test]
@@ -182,7 +212,7 @@ fn every_catalogue_pattern_used_by_a_template_has_a_bodyweight_or_gym_option() {
         for variant in 0..3 {
             for pattern in day.slots(variant) {
                 assert!(
-                    pick(pattern, &Equipment::ALL, Goal::Hypertrophy, variant).is_some(),
+                    pick(pattern, &Settings::default(), variant).is_some(),
                     "{pattern:?} has no full-gym exercise"
                 );
             }

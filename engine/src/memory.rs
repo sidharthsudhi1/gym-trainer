@@ -1,13 +1,16 @@
 //! What the coach remembers between conversations, and merging two copies of
 //! the app data (this phone and the cloud backup) without losing anything.
 //!
-//! Workouts, notes and chat messages are merged item by item, so two devices
-//! used offline both keep their entries. Everything else (settings, plan,
-//! rotation, workout in progress) comes from whichever copy changed last.
+//! Workouts, notes, chat messages and body entries are merged item by item,
+//! so two devices used offline both keep their entries. Everything else
+//! (settings, plan, rotation, workout in progress) comes from whichever copy
+//! changed last.
 
+use crate::body::BodyEntry;
 use crate::data::AppData;
+use crate::log::WorkoutLog;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Notes the coach keeps; older ones are merged or dropped by the coach.
 pub const MAX_NOTES: usize = 40;
@@ -123,10 +126,40 @@ pub fn merge(local: &AppData, remote: &AppData, now_ms: i64) -> AppData {
     };
     let mut out = base.clone();
 
-    // Workouts: the base copy's version wins when both have the same one.
-    let mut logs: BTreeMap<i64, _> = other.logs.iter().map(|w| (w.started_ms, w)).collect();
-    logs.extend(base.logs.iter().map(|w| (w.started_ms, w)));
-    out.logs = logs.into_values().cloned().collect();
+    // Workouts: the later edit wins, then the base copy's version. A workout
+    // deleted on either side stays deleted.
+    let deleted: BTreeSet<i64> = local
+        .deleted_logs
+        .iter()
+        .chain(&remote.deleted_logs)
+        .copied()
+        .collect();
+    let mut logs: BTreeMap<i64, &WorkoutLog> = BTreeMap::new();
+    for w in other.logs.iter().chain(&base.logs) {
+        match logs.get(&w.started_ms) {
+            Some(seen) if seen.edited_ms > w.edited_ms => {}
+            _ => {
+                logs.insert(w.started_ms, w);
+            }
+        }
+    }
+    out.logs = logs
+        .into_values()
+        .filter(|w| !deleted.contains(&w.started_ms))
+        .cloned()
+        .collect();
+    out.deleted_logs = deleted.into_iter().collect();
+
+    // Body entries never change once added, only get deleted.
+    let mut body: BTreeMap<&str, BodyEntry> = BTreeMap::new();
+    for e in local.body.iter().chain(&remote.body) {
+        body.entry(&e.id)
+            .and_modify(|seen| seen.deleted |= e.deleted)
+            .or_insert_with(|| e.clone());
+    }
+    let mut body: Vec<BodyEntry> = body.into_values().collect();
+    body.sort_by(|a, b| a.at_ms.cmp(&b.at_ms).then(a.id.cmp(&b.id)));
+    out.body = body;
 
     // Notes: the most recent edit wins, forgetting included.
     let mut notes: BTreeMap<&str, &Note> = BTreeMap::new();
@@ -172,6 +205,8 @@ mod tests {
             session_name: name.into(),
             exercises: Vec::new(),
             readiness: None,
+            deload: false,
+            edited_ms: 0,
         }
     }
 
@@ -212,6 +247,53 @@ mod tests {
         let names: Vec<_> = m.logs.iter().map(|w| w.session_name.as_str()).collect();
         // Same start time on both: the copy changed last (b) wins.
         assert_eq!(names, ["A1", "B2", "B3"]);
+    }
+
+    #[test]
+    fn an_edited_workout_beats_the_old_copy_and_a_deleted_one_stays_gone() {
+        let a = AppData {
+            logs: vec![
+                workout(1, "Upper A"),
+                workout(2, "Lower A"),
+                workout(3, "Upper B"),
+            ],
+            updated_ms: 50,
+            ..AppData::default()
+        };
+        // The other phone renamed one workout and deleted another, but its
+        // settings are older, so it isn't the base copy.
+        let mut b = a.clone();
+        b.updated_ms = 10;
+        b.logs[0].session_name = "Upper A, edited".into();
+        b.logs[0].edited_ms = 20;
+        b.delete_log(2);
+        for m in [merge(&a, &b, 100), merge(&b, &a, 100)] {
+            let names: Vec<_> = m.logs.iter().map(|w| w.session_name.as_str()).collect();
+            assert_eq!(names, ["Upper A, edited", "Upper B"]);
+            assert_eq!(m.deleted_logs, [2]);
+        }
+    }
+
+    #[test]
+    fn body_entries_from_both_phones_are_kept_and_deletes_win() {
+        use crate::body::{BodyEntry, Measure};
+        let entry = |id: &str, at_ms: i64| BodyEntry {
+            id: id.into(),
+            at_ms,
+            measure: Measure::Bodyweight,
+            value: 80.0,
+            deleted: false,
+        };
+        let mut a = AppData::default();
+        a.add_body(entry("x", 2));
+        a.add_body(entry("y", 3));
+        let mut b = a.clone();
+        b.add_body(entry("z", 1));
+        a.delete_body("x");
+        for m in [merge(&a, &b, 10), merge(&b, &a, 10)] {
+            let ids: Vec<_> = m.body.iter().map(|e| (e.id.as_str(), e.deleted)).collect();
+            assert_eq!(ids, [("z", false), ("x", true), ("y", false)]);
+        }
     }
 
     #[test]

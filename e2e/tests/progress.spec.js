@@ -2,6 +2,16 @@ import { test, expect, open, tab, seed, data, workout, DAY } from './helpers.js'
 
 const now = (page) => page.evaluate(() => Date.now());
 const row = (page, muscle) => page.locator('ul.bars li', { hasText: muscle });
+const liftButton = (page, name) => page.locator('button.lift', { hasText: name });
+async function lifts(page) {
+  await tab(page, 'Progress');
+  await page.getByRole('button', { name: 'Lifts', exact: true }).click();
+}
+async function openLift(page, name) {
+  await lifts(page);
+  await liftButton(page, name).click();
+  await expect(page.locator('.lift-page h2')).toHaveText(name);
+}
 
 test('counts the last 7 days only, helpers at half', async ({ page }) => {
   await open(page);
@@ -46,12 +56,11 @@ test('history shows newest first with best set and estimated max', async ({ page
       workout(t - DAY, [['bench-press', [[80, 5, 0], [75, 6, 0]]]]),
     ],
   }));
-  await tab(page, 'Progress');
-  const item = page.locator('details', { hasText: 'Bench Press' });
+  await lifts(page);
   // 80 kg x 5 at RIR 0: 80 * (1 + 5/30) = 93.3
-  await expect(item.locator('summary')).toContainText('est. max 93 kg');
-  await item.locator('summary').click();
-  const rows = item.locator('ul.hist li');
+  await expect(liftButton(page, 'Bench Press')).toContainText('est. max 93 kg · 2 workouts');
+  await liftButton(page, 'Bench Press').click();
+  const rows = page.locator('ul.hist li');
   await expect(rows).toHaveCount(2);
   await expect(rows.nth(0)).toContainText('80 kg × 5 @ RIR 0');
   // 60 kg x 10 at RIR 2: 60 * (1 + 12/30) = 84
@@ -63,11 +72,11 @@ test('bodyweight history shows reps without a max', async ({ page }) => {
   await open(page);
   const t = await now(page);
   await seed(page, data({ logs: [workout(t - DAY, [['push-up', [[0, 12, null], [0, 15, null]]]])] }));
-  await tab(page, 'Progress');
-  const item = page.locator('details', { hasText: 'Push-Up' });
-  await item.locator('summary').click();
-  await expect(item.locator('ul.hist li').first()).toContainText('15 reps');
-  await expect(item).not.toContainText('est. max');
+  await openLift(page, 'Push-Up');
+  await expect(page.locator('ul.hist li').first()).toContainText('15 reps');
+  await expect(page.locator('main')).not.toContainText('est. max');
+  // No weight, so no best weights.
+  await expect(page.locator('ul.records')).toHaveCount(0);
 });
 
 test('exercises unknown to this version do not break the page', async ({ page }) => {
@@ -75,8 +84,9 @@ test('exercises unknown to this version do not break the page', async ({ page })
   const t = await now(page);
   await seed(page, data({ logs: [workout(t - DAY, [['retired-exercise', [[40, 10, 2]]]])] }));
   await tab(page, 'Progress');
-  await expect(page.locator('details summary')).toContainText('Unknown exercise');
   await expect(row(page, 'Chest').locator('.num')).toHaveText('0 / 10');
+  await lifts(page);
+  await expect(page.locator('button.lift')).toContainText('Unknown exercise');
 });
 
 for (const [zone, day] of [['Australia/Melbourne', '2 Dec 2026'], ['America/Los_Angeles', '1 Dec 2026']]) {
@@ -86,10 +96,8 @@ for (const [zone, day] of [['Australia/Melbourne', '2 Dec 2026'], ['America/Los_
       await open(page);
       // 1 Dec 2026 14:30 UTC is 2 Dec in Melbourne and 1 Dec in Los Angeles.
       await seed(page, data({ logs: [workout(Date.UTC(2026, 11, 1, 14, 30), [['bench-press', [[60, 8, 2]]]])] }));
-      await tab(page, 'Progress');
-      const item = page.locator('details', { hasText: 'Bench Press' });
-      await item.locator('summary').click();
-      await expect(item.locator('ul.hist li').first()).toContainText(day);
+      await openLift(page, 'Bench Press');
+      await expect(page.locator('ul.hist li').first()).toContainText(day);
     });
   });
 }
@@ -122,9 +130,8 @@ test.describe('headline numbers and charts', () => {
       'aria-label',
       'Workouts per week over the last 12 weeks, oldest first: 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 1, 2.',
     );
-    const item = page.locator('details', { hasText: 'Bench Press' });
-    await item.locator('summary').click();
-    await expect(item.locator('svg.trend')).toHaveAttribute('aria-label', 'Estimated max went from 80 to 93 kg over 5 workouts.');
+    await openLift(page, 'Bench Press');
+    await expect(page.locator('svg.trend')).toHaveAttribute('aria-label', 'Estimated max went from 80 to 93 kg over 5 workouts.');
   });
 
   test('no stats or chart before the first workout', async ({ page }) => {

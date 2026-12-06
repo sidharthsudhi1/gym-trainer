@@ -52,7 +52,8 @@ test('import replaces everything and the same file can be picked twice', async (
   expect(saved).toEqual({ ...backup, updated_ms: expect.any(Number) });
   expect(saved.updated_ms).toBeGreaterThan(0);
   await tab(page, 'Progress');
-  await expect(page.locator('details', { hasText: 'Bench Press' })).toBeVisible();
+  await page.getByRole('button', { name: 'Lifts', exact: true }).click();
+  await expect(page.locator('button.lift', { hasText: 'Bench Press' })).toBeVisible();
 });
 
 test('rejects files that are not backups', async ({ page }) => {

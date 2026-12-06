@@ -7,14 +7,15 @@ use crate::fx::{self, Confetti, Ticker, fmt_int};
 use crate::icons::{Icon, Svg};
 use crate::sheet::Sheet;
 use crate::{RestTimer, Tab, WorkoutOpen, fmt_clock, local_week, now_ms, scroll_to_top};
-use engine::catalog::{alternatives, exercise};
+use engine::block::{DELOAD_ADVICE, deload_dose, deload_kg};
+use engine::catalog::{Exercise, alternatives, exercise};
 use engine::cues::cues;
 use engine::data::AppData;
 use engine::log::{
     Feel, Readiness, SetKind, SetLog, WorkoutLog, fmt_kg, last_sets, personal_records, sets_done,
     volume_kg,
 };
-use engine::program::{PlannedExercise, fmt_rest};
+use engine::program::{PlannedExercise, Session, fmt_rest};
 use engine::progression::{Step, next_target};
 use leptos::{
     html::{Input, P},
@@ -46,9 +47,42 @@ fn ordinal(n: usize) -> String {
     format!("{n}{suffix}")
 }
 
+/// "Barbell, Bench", or "Bodyweight".
+pub fn gear(ex: &Exercise) -> String {
+    if ex.equipment.is_empty() {
+        "Bodyweight".to_string()
+    } else {
+        ex.equipment
+            .iter()
+            .map(|q| q.name())
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+}
+
+/// "Week 3 of 6", "Deload week", or nothing for a plan without a block.
+pub fn block_label(d: &AppData) -> Option<String> {
+    d.block(local_week(now_ms())).map(|b| {
+        if b.deload() {
+            "Deload week".to_string()
+        } else {
+            format!("Week {} of {}", b.week, b.weeks)
+        }
+    })
+}
+
+/// The next target, lightened in a deload week as the workout will be.
+fn target(pe: &PlannedExercise, logs: &[WorkoutLog], deload: bool) -> engine::progression::Target {
+    let mut t = next_target(pe, logs);
+    if deload {
+        t.weight_kg = deload_kg(t.weight_kg, &pe.exercise_id);
+    }
+    t
+}
+
 /// "3 × 9 · 60 kg" from the progression target, or "3 × 6–10" before any history.
-fn preview_dose(pe: &PlannedExercise, logs: &[WorkoutLog]) -> String {
-    let t = next_target(pe, logs);
+fn preview_dose(pe: &PlannedExercise, logs: &[WorkoutLog], deload: bool) -> String {
+    let t = target(pe, logs, deload);
     match t.step {
         Step::Start => format!("{} × {}–{}", pe.sets, pe.rep_min, pe.rep_max),
         _ if t.weight_kg > 0.0 => format!("{} × {} · {} kg", pe.sets, t.reps, fmt_kg(t.weight_kg)),
@@ -58,8 +92,12 @@ fn preview_dose(pe: &PlannedExercise, logs: &[WorkoutLog]) -> String {
 
 /// The Tag's number for an exercise: "62.5 kg × 8", "12 reps", or "6–10 reps"
 /// before any history. Returns the number, its unit, and the reps for loaded lifts.
-fn headline(pe: &PlannedExercise, logs: &[WorkoutLog]) -> (String, &'static str, Option<u8>) {
-    let t = next_target(pe, logs);
+fn headline(
+    pe: &PlannedExercise,
+    logs: &[WorkoutLog],
+    deload: bool,
+) -> (String, &'static str, Option<u8>) {
+    let t = target(pe, logs, deload);
     match t.step {
         Step::Start => (format!("{}–{}", pe.rep_min, pe.rep_max), "reps", None),
         _ if t.weight_kg > 0.0 => (fmt_kg(t.weight_kg), "kg", Some(t.reps)),
@@ -217,12 +255,30 @@ fn SessionPicker() -> impl IntoView {
                 .into_any();
             };
             let this_week = local_week(now_ms());
+            // In a deload week the cards show the lighter session that will start.
+            let deload = d.block(this_week).is_some_and(|b| b.deload());
+            let shown: Vec<Session> = plan
+                .sessions
+                .iter()
+                .map(|s| Session {
+                    name: s.name.clone(),
+                    exercises: if deload {
+                        s.exercises.iter().map(deload_dose).collect()
+                    } else {
+                        s.exercises.clone()
+                    },
+                })
+                .collect();
             let done = d
                 .logs
                 .iter()
                 .filter(|w| local_week(w.started_ms) == this_week)
                 .count();
             let planned = plan.sessions.len();
+            let progress = match block_label(d) {
+                Some(block) => format!("{done} of {planned} sessions done · {block}"),
+                None => format!("{done} of {planned} sessions done"),
+            };
             let dots = (0..planned.max(done))
                 .map(|i| view! { <span class="dot" class:on={i < done}></span> })
                 .collect_view();
@@ -233,15 +289,14 @@ fn SessionPicker() -> impl IntoView {
                     </span>
                     <div class="week-text">
                         <strong>"This week"</strong>
-                        <span class="muted">{format!("{done} of {planned} sessions done")}</span>
+                        <span class="muted">{progress}</span>
                     </div>
                     <div class="dots" aria-hidden="true">{dots}</div>
                 </section>
             };
 
             let next_index = d.next_session.min(planned.saturating_sub(1));
-            let cards = plan
-                .sessions
+            let cards = shown
                 .iter()
                 .enumerate()
                 .map(|(i, s)| {
@@ -278,14 +333,14 @@ fn SessionPicker() -> impl IntoView {
                                         {ex.map_or("Unknown exercise", |e| e.name)}
                                         <small>{ex.map(|e| e.primary.name())}</small>
                                     </span>
-                                    <span class="muted">{preview_dose(pe, &d.logs)}</span>
+                                    <span class="muted">{preview_dose(pe, &d.logs, deload)}</span>
                                 </li>
                             }
                         })
                         .collect_view();
                     // The Tag leads with the session's first lift: the one to warm up for.
                     let tag = s.exercises.first().map(|pe| {
-                        let (big, unit, reps) = headline(pe, &d.logs);
+                        let (big, unit, reps) = headline(pe, &d.logs, deload);
                         view! {
                             <p class="tag-num">
                                 {big}
@@ -367,6 +422,9 @@ fn ReadinessCheck(chosen: RwSignal<Option<usize>>, check: RwSignal<bool>) -> imp
     let sleep = RwSignal::new(None::<Feel>);
     let energy = RwSignal::new(None::<Feel>);
     let soreness = RwSignal::new(None::<Feel>);
+    // A deload week is already easy, so the answers change nothing then.
+    let deload =
+        state.with_untracked(|d| d.block(local_week(now_ms())).is_some_and(|b| b.deload()));
     let readiness = move || {
         Some(Readiness {
             sleep: sleep.get()?,
@@ -403,7 +461,7 @@ fn ReadinessCheck(chosen: RwSignal<Option<usize>>, check: RwSignal<bool>) -> imp
             return;
         };
         let r = readiness();
-        state.update(|d| d.start_workout(i, now_ms(), r));
+        state.update(|d| d.start_workout(i, now_ms(), local_week(now_ms()), r));
         timer.stop();
         check.set(false);
         open.0.set(true);
@@ -411,12 +469,18 @@ fn ReadinessCheck(chosen: RwSignal<Option<usize>>, check: RwSignal<bool>) -> imp
     };
     view! {
         <p class="muted">
-            "Optional. If two answers are poor, today takes one set off each exercise and keeps the weights."
+            {if deload {
+                DELOAD_ADVICE
+            } else {
+                "Optional. If two answers are poor, today takes one set off each exercise and keeps the weights."
+            }}
         </p>
         {question("Sleep", sleep, ["Poor", "Okay", "Good"])}
         {question("Energy", energy, ["Low", "Okay", "High"])}
         {question("Soreness", soreness, ["Very sore", "A bit", "Fresh"])}
-        <p class="advice" aria-live="polite">{move || readiness().and_then(|r| r.advice())}</p>
+        <p class="advice" aria-live="polite">
+            {move || readiness().filter(|_| !deload).and_then(|r| r.advice())}
+        </p>
         <button class="primary wide" on:click=go>
             "Start workout"
         </button>
@@ -490,10 +554,12 @@ pub fn ActiveWorkout() -> impl IntoView {
         })
     };
     let advice = state.with_untracked(|d| {
-        d.active
-            .as_ref()
-            .and_then(|w| w.readiness)
-            .and_then(|r| r.advice())
+        let w = d.active.as_ref()?;
+        if w.deload {
+            Some(DELOAD_ADVICE)
+        } else {
+            w.readiness.and_then(|r| r.advice())
+        }
     });
     let started = state.with_untracked(|d| d.active.as_ref().map_or(now_ms(), |w| w.started_ms));
     let clock = RwSignal::new(now_ms());
@@ -1219,24 +1285,20 @@ fn ExerciseMenu() -> impl IntoView {
     };
     let close = move || menus.exercise_open.set(false);
     let for_good = RwSignal::new(false);
-    let equipment = state.with_untracked(|d| d.settings.equipment.clone());
-    let swaps = alternatives(&id, &equipment);
+    let swaps = state.with_untracked(|d| {
+        alternatives(&id, &d.settings.equipment)
+            .into_iter()
+            .filter(|e| d.settings.allows(e))
+            .collect::<Vec<_>>()
+    });
     let no_swaps = swaps.is_empty().then(|| {
-        view! { <p class="muted">"No other exercise for this movement fits your equipment."</p> }
+        view! { <p class="muted">"No other exercise for this movement suits your equipment and joints."</p> }
     });
     let swaps = swaps
         .into_iter()
         .map(|alt| {
             let alt_id = alt.id;
-            let gear = if alt.equipment.is_empty() {
-                "Bodyweight".to_string()
-            } else {
-                alt.equipment
-                    .iter()
-                    .map(|q| q.name())
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            };
+            let gear = gear(alt);
             view! {
                 <button
                     class="option"

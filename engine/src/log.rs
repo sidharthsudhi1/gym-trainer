@@ -1,5 +1,6 @@
 //! Workout logging: starting a session, finishing it, and reading history.
 
+use crate::block::{deload_dose, deload_kg};
 use crate::program::{PlannedExercise, Session};
 use crate::progression::next_target;
 use serde::{Deserialize, Serialize};
@@ -94,6 +95,17 @@ pub struct WorkoutLog {
     /// How the athlete felt before starting, when they said.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub readiness: Option<Readiness>,
+    /// Done in a deload week: lighter on purpose, so progression skips it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub deload: bool,
+    /// When the athlete last edited it after finishing. Merging keeps the
+    /// latest edit.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub edited_ms: i64,
+}
+
+fn is_zero(n: &i64) -> bool {
+    *n == 0
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -155,24 +167,32 @@ fn fresh_sets(pe: &PlannedExercise, history: &[WorkoutLog], count: u8) -> Vec<Se
 impl WorkoutLog {
     /// A fresh workout for `session`. Weights and reps start at the
     /// auto-progression target, so a set on target is one tap. A rough
-    /// readiness check takes a set off each exercise.
+    /// readiness check takes a set off each exercise. A deload week halves
+    /// the sets, lightens the load and leaves more reps in reserve.
     pub fn start(
         session: &Session,
         session_index: usize,
         history: &[WorkoutLog],
         now_ms: i64,
         readiness: Option<Readiness>,
+        deload: bool,
     ) -> Self {
         let exercises = session
             .exercises
             .iter()
             .map(|pe| {
-                let mut planned = pe.clone();
-                if let Some(r) = readiness {
+                let mut planned = if deload { deload_dose(pe) } else { pe.clone() };
+                if let Some(r) = readiness.filter(|_| !deload) {
                     planned.sets = r.sets(pe.sets);
                 }
+                let mut sets = fresh_sets(&planned, history, planned.sets);
+                if deload {
+                    for s in &mut sets {
+                        s.weight_kg = deload_kg(s.weight_kg, &pe.exercise_id);
+                    }
+                }
                 ExerciseLog {
-                    sets: fresh_sets(&planned, history, planned.sets),
+                    sets,
                     planned,
                     note: String::new(),
                     swapped_from: None,
@@ -185,6 +205,8 @@ impl WorkoutLog {
             session_name: session.name.clone(),
             exercises,
             readiness,
+            deload,
+            edited_ms: 0,
         }
     }
 
@@ -340,6 +362,31 @@ pub fn personal_records(history: &[WorkoutLog], workout: &WorkoutLog) -> Vec<(St
         .collect()
 }
 
+/// Rep counts shown with a best weight on each lift's page.
+pub const RECORD_REPS: [u8; 4] = [1, 3, 5, 10];
+
+/// Heaviest weight lifted for at least `reps` reps in one set (warm-ups
+/// aside), and the first workout it happened in.
+pub fn best_for_reps(history: &[WorkoutLog], exercise_id: &str, reps: u8) -> Option<(f32, i64)> {
+    let mut best: Option<(f32, i64)> = None;
+    for w in history {
+        let top = w
+            .exercises
+            .iter()
+            .filter(|e| e.planned.exercise_id == exercise_id)
+            .flat_map(|e| &e.sets)
+            .filter(|s| s.done && s.counts() && s.reps >= reps && s.weight_kg > 0.0)
+            .map(|s| s.weight_kg)
+            .reduce(f32::max);
+        if let Some(kg) = top
+            && best.is_none_or(|(b, _)| kg > b)
+        {
+            best = Some((kg, w.started_ms));
+        }
+    }
+    best
+}
+
 /// Weeks in a row with at least one workout, counting back from `this_week`.
 /// The current week can only add to the streak: it isn't broken until the week ends.
 pub fn week_streak(weeks: &[i64], this_week: i64) -> u32 {
@@ -427,6 +474,8 @@ mod tests {
                 swapped_from: None,
             }],
             readiness: None,
+            deload: false,
+            edited_ms: 0,
         }
     }
 
@@ -564,5 +613,47 @@ mod tests {
         assert_eq!(fmt_kg(62.5), "62.5");
         assert_eq!(fmt_set(&set(60.0, 8, None)), "60 kg × 8");
         assert_eq!(fmt_set(&set(0.0, 12, None)), "12 reps");
+    }
+
+    #[test]
+    fn best_for_reps_takes_the_heaviest_set_with_enough_reps() {
+        let w = |ms: i64, sets: Vec<SetLog>| WorkoutLog {
+            started_ms: ms,
+            session_index: 0,
+            session_name: "A".into(),
+            exercises: vec![ExerciseLog {
+                planned: PlannedExercise {
+                    exercise_id: "bench-press".into(),
+                    sets: 3,
+                    rep_min: 3,
+                    rep_max: 6,
+                    rir_min: 1,
+                    rir_max: 3,
+                    rest_s: 180,
+                },
+                sets,
+                note: String::new(),
+                swapped_from: None,
+            }],
+            readiness: None,
+            deload: false,
+            edited_ms: 0,
+        };
+        let warm = SetLog {
+            kind: SetKind::Warmup,
+            ..set(200.0, 12, None)
+        };
+        let history = [
+            w(1, vec![set(100.0, 5, None), set(80.0, 10, None), warm]),
+            w(2, vec![set(110.0, 3, None), set(100.0, 6, None)]),
+        ];
+        let best = |reps| best_for_reps(&history, "bench-press", reps);
+        assert_eq!(best(1), Some((110.0, 2)));
+        assert_eq!(best(3), Some((110.0, 2)));
+        // 100 kg for 5 first happened in workout 1; matching it later is no record.
+        assert_eq!(best(5), Some((100.0, 1)));
+        assert_eq!(best(10), Some((80.0, 1)));
+        assert_eq!(best(11), None);
+        assert_eq!(best_for_reps(&history, "deadlift", 1), None);
     }
 }

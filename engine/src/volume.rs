@@ -111,6 +111,8 @@ mod tests {
                 swapped_from: None,
             }],
             readiness: None,
+            deload: false,
+            edited_ms: 0,
         }
     }
 
