@@ -8,6 +8,7 @@ mod fx;
 mod icons;
 mod plan_tab;
 mod progress_tab;
+mod sheet;
 mod storage;
 mod workout_tab;
 
@@ -80,11 +81,10 @@ pub struct Persisted(pub RwSignal<Option<bool>>);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Tab {
-    Plan,
-    Workout,
+    Today,
+    Program,
     Progress,
     Coach,
-    Data,
 }
 
 fn main() {
@@ -147,40 +147,45 @@ fn App() -> impl IntoView {
 
     let first_tab = state.with_untracked(|d| {
         if d.plan.is_none() {
-            Tab::Plan
+            Tab::Program
         } else {
-            Tab::Workout
+            Tab::Today
         }
     });
     let tab = RwSignal::new(first_tab);
     provide_context(tab);
     provide_context(coach::Coach::new());
     let tabs = [
-        (Tab::Plan, "Plan", Icon::Calendar),
-        (Tab::Workout, "Workout", Icon::Dumbbell),
+        (Tab::Today, "Today", Icon::Dumbbell),
+        (Tab::Program, "Program", Icon::Calendar),
         (Tab::Progress, "Progress", Icon::Chart),
         (Tab::Coach, "Coach", Icon::Message),
-        (Tab::Data, "Data", Icon::Database),
     ];
+    let settings = RwSignal::new(false);
 
     view! {
         <header class="top">
-            <h1>
-                <span class="logo">
-                    <Svg icon=Icon::Dumbbell />
-                </span>
-                "Gym Trainer"
-            </h1>
+            <h1 class="wordmark">"Gym Trainer"</h1>
+            <button
+                class="icon-btn"
+                aria-label="Settings"
+                aria-haspopup="dialog"
+                on:click=move |_| settings.set(true)
+            >
+                <Svg icon=Icon::Settings />
+            </button>
         </header>
         <main>
             {move || match tab.get() {
-                Tab::Plan => view! { <plan_tab::PlanTab /> }.into_any(),
-                Tab::Workout => view! { <workout_tab::WorkoutTab /> }.into_any(),
+                Tab::Today => view! { <workout_tab::WorkoutTab /> }.into_any(),
+                Tab::Program => view! { <plan_tab::PlanTab /> }.into_any(),
                 Tab::Progress => view! { <progress_tab::ProgressTab /> }.into_any(),
                 Tab::Coach => view! { <coach_tab::CoachTab /> }.into_any(),
-                Tab::Data => view! { <data_tab::DataTab /> }.into_any(),
             }}
         </main>
+        <sheet::Sheet open=settings title="Settings">
+            <data_tab::DataTab />
+        </sheet::Sheet>
         <RestBar />
         <nav class="tabs" aria-label="Sections">
             {tabs

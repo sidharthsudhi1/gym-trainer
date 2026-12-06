@@ -1,59 +1,55 @@
-:root {
-  color-scheme: light dark;
-  --bg: #f3f5f7;
-  --card: #ffffff;
-  --text: #0f172a;
-  --muted: #5b6472;
-  --line: #e3e7ec;
-  --chip: #eef1f4;
-  --accent: #0f766e;
-  --accent-text: #ffffff;
-  --accent-soft: #d5f5ef;
-  --accent-ink: #0b5953;
-  --done: #15803d;
-  --done-text: #ffffff;
-  --done-bg: #dcfce7;
-  --good-bg: #dcfce7;
-  --good-text: #14532d;
-  --warn-bg: #fef3c7;
-  --warn-text: #7c2d12;
-  --gold: #b45309;
-  --gold-soft: #fef3c7;
-  --danger: #b91c1c;
-  --track: #e5e7eb;
-  --shadow: 0 1px 2px rgb(15 23 42 / 0.05), 0 4px 14px rgb(15 23 42 / 0.05);
-  --radius: 16px;
+/* Start Number: near-black ground, one white Tag per screen, Hevy blue for
+   actions, progress and selection only. Dark only: a gym, quick glances. */
+@font-face {
+  font-family: "Barlow Condensed";
+  font-style: normal;
+  font-weight: 800;
+  font-display: swap;
+  src: url("fonts/barlow-condensed-800-latin.woff2") format("woff2");
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #0b0f14;
-    --card: #151b23;
-    --text: #e6e9ee;
-    --muted: #9aa4b2;
-    --line: #273140;
-    --chip: #1e2631;
-    --accent: #2dd4bf;
-    --accent-text: #042f2e;
-    --accent-soft: rgb(45 212 191 / 0.14);
-    --accent-ink: #5eead4;
-    --done: #4ade80;
-    --done-text: #04210f;
-    --done-bg: #12321f;
-    --good-bg: #12321f;
-    --good-text: #86efac;
-    --warn-bg: #3a2c08;
-    --warn-text: #fcd34d;
-    --gold: #fbbf24;
-    --gold-soft: rgb(251 191 36 / 0.14);
-    --danger: #f87171;
-    --track: #273140;
-    --shadow: none;
-  }
+:root {
+  color-scheme: dark;
+  --bg: #0a0a0a;
+  --card: #161616;
+  --chip: #222222;
+  --line: #2a2a2a;
+  --track: #2a2a2a;
+  --text: #fafafa;
+  --muted: #9c9c9c;
+  /* Hevy blue. --accent for bars, rings and outlines; --accent-fill behind
+     white text (4.9:1); --accent-ink for blue text on dark surfaces. */
+  --accent: #1d83ea;
+  --accent-fill: #1670d0;
+  --accent-text: #ffffff;
+  --accent-soft: rgb(29 131 234 / 0.16);
+  --accent-ink: #4da3f5;
+  --done: #22c55e;
+  --done-text: #04210f;
+  --done-bg: rgb(34 197 94 / 0.14);
+  --good-bg: rgb(34 197 94 / 0.14);
+  --good-text: #4ade80;
+  --warn-bg: rgb(245 179 0 / 0.12);
+  --warn-text: #fcd34d;
+  --gold: #f5b300;
+  --gold-soft: rgb(245 179 0 / 0.14);
+  --danger: #f87171;
+  --shadow: none;
+  --radius: 14px;
+  /* The Tag: the one light surface, holding the number that matters now. */
+  --tag: #f4f4f0;
+  --tag-ink: #0a0a0a;
+  --tag-muted: #52524e;
+  --font-num: "Barlow Condensed", system-ui, sans-serif;
 }
 
 * {
   box-sizing: border-box;
+}
+
+::selection {
+  background: rgb(29 131 234 / 0.45);
+  color: #ffffff;
 }
 
 [hidden] {
@@ -68,6 +64,8 @@ body {
 body {
   background: var(--bg);
   color: var(--text);
+  caret-color: var(--accent);
+  scrollbar-color: var(--line) var(--bg);
   font: 16px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   -webkit-text-size-adjust: 100%;
   -webkit-tap-highlight-color: transparent;
@@ -82,30 +80,38 @@ main {
 }
 
 .top {
-  padding-top: calc(14px + env(safe-area-inset-top));
-}
-
-.top h1 {
   display: flex;
   align-items: center;
-  gap: 10px;
-  font-size: 20px;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: calc(8px + env(safe-area-inset-top));
+}
+
+.wordmark {
   margin: 0;
+  font: 800 22px/1 var(--font-num);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
 }
 
-.logo {
-  display: grid;
-  place-items: center;
-  width: 32px;
-  height: 32px;
-  border-radius: 10px;
-  background: var(--accent);
-  color: var(--accent-text);
+/* Round, borderless, 44 px: header and sheet actions. */
+button.icon-btn {
+  min-width: 44px;
+  padding: 0;
+  border-color: transparent;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
 }
 
-.logo .ico {
-  width: 20px;
-  height: 20px;
+button.icon-btn .ico {
+  width: 22px;
+  height: 22px;
+}
+
+button.icon-btn:hover {
+  background: var(--chip);
+  color: var(--text);
 }
 
 /* Room for the rest bar and tab bar. */
@@ -258,8 +264,8 @@ label.button:focus-within {
 }
 
 button.primary {
-  background: var(--accent);
-  border-color: var(--accent);
+  background: var(--accent-fill);
+  border-color: var(--accent-fill);
   color: var(--accent-text);
   font-weight: 700;
 }
@@ -669,23 +675,44 @@ td.bad .status {
   background: var(--accent);
 }
 
-.card.next {
-  border-color: var(--accent);
-  box-shadow: var(--shadow), 0 0 0 1px var(--accent);
+/* The Tag: session name, then the first lift's target in start-number
+   numerals. Pieces wrap rather than overflow on a 320 px screen. */
+.tag {
+  margin: 0 0 12px;
+  padding: 14px 16px 16px;
+  border-radius: 10px;
+  background: var(--tag);
+  color: var(--tag-ink);
 }
 
-.eyebrow {
-  margin: 0 0 2px;
-  font-size: 12px;
-  font-weight: 700;
+.tag h2 {
+  margin: 0;
+  font: 800 16px/1.1 var(--font-num);
   letter-spacing: 0.06em;
   text-transform: uppercase;
-  color: var(--accent-ink);
 }
 
-.card.next h2 {
-  font-size: 22px;
+.tag-num {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 0.18em;
+  margin: 6px 0 4px;
+  font: 800 60px/0.95 var(--font-num);
+  font-variant-numeric: tabular-nums;
+}
+
+.tag-num small {
+  font-size: 0.4em;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.tag-sub {
   margin: 0;
+  color: var(--tag-muted);
+  font-size: 14px;
+  font-weight: 600;
 }
 
 ul.preview li {
@@ -773,10 +800,7 @@ ul.preview li .muted {
 
 .tile .v,
 .stat .v {
-  font-size: 26px;
-  font-weight: 800;
-  line-height: 1.15;
-  letter-spacing: -0.02em;
+  font: 800 32px/1.05 var(--font-num);
   font-variant-numeric: tabular-nums;
 }
 
@@ -851,8 +875,7 @@ ul.prs li .muted {
 }
 
 .wk-stats .v {
-  font-size: 18px;
-  font-weight: 800;
+  font: 800 24px/1.1 var(--font-num);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
@@ -875,7 +898,6 @@ ul.prs li .muted {
 
 .ex-card.current {
   border-color: var(--accent);
-  box-shadow: var(--shadow), 0 0 0 1px var(--accent);
 }
 
 .ex-head {
@@ -1237,7 +1259,7 @@ ul.hist li span:last-child {
 .bubble.user {
   align-self: flex-end;
   border-bottom-right-radius: 4px;
-  background: var(--accent);
+  background: var(--accent-fill);
   color: var(--accent-text);
 }
 
@@ -1336,9 +1358,8 @@ button.checkin {
   gap: 8px;
   align-items: center;
   padding: 8px 12px;
-  background: var(--accent);
+  background: var(--accent-fill);
   color: var(--accent-text);
-  box-shadow: 0 -4px 16px rgb(15 23 42 / 0.12);
 }
 
 .rest.over {
@@ -1349,8 +1370,7 @@ button.checkin {
 .rest-time {
   flex: 1;
   min-width: 0;
-  font-weight: 800;
-  font-size: 18px;
+  font: 800 26px/1 var(--font-num);
   font-variant-numeric: tabular-nums;
 }
 
@@ -1388,8 +1408,8 @@ button.checkin {
   bottom: 0;
   z-index: 10;
   display: grid;
-  grid-template-columns: repeat(5, 1fr);
-  background: var(--card);
+  grid-template-columns: repeat(4, 1fr);
+  background: var(--bg);
   border-top: 1px solid var(--line);
   padding-bottom: env(safe-area-inset-bottom);
 }
@@ -1432,6 +1452,69 @@ button.checkin {
 
 .tabs button.active .tab-ico {
   background: var(--accent-soft);
+}
+
+/* Bottom sheet (sheet.rs). anime.js slides the panel; the backdrop fades. */
+dialog.sheet {
+  position: fixed;
+  inset: auto 0 0;
+  width: 100%;
+  max-width: 640px;
+  max-height: 88dvh;
+  margin: 0 auto;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  overflow: visible;
+}
+
+dialog.sheet::backdrop {
+  background: rgb(0 0 0 / 0.6);
+  animation: fade 0.2s ease-out;
+}
+
+@keyframes fade {
+  from {
+    opacity: 0;
+  }
+}
+
+.sheet-panel {
+  max-height: 88dvh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 4px 16px calc(24px + env(safe-area-inset-bottom));
+  border: 1px solid var(--line);
+  border-bottom: 0;
+  border-radius: 18px 18px 0 0;
+  background: var(--card);
+}
+
+.sheet-head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 0;
+  background: var(--card);
+}
+
+.sheet-head h2 {
+  margin: 0;
+  font-size: 20px;
+}
+
+/* Sections inside a sheet are separated by rules, not nested cards. */
+.sheet .card {
+  margin: 0;
+  padding: 16px 0;
+  border: 0;
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+  background: none;
 }
 
 /* Magic UI "Blur Fade": content settles in from slightly above. */

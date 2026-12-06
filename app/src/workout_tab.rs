@@ -48,6 +48,17 @@ fn preview_dose(pe: &PlannedExercise, logs: &[WorkoutLog]) -> String {
     }
 }
 
+/// The Tag's number for an exercise: "62.5 kg × 8", "12 reps", or "6–10 reps"
+/// before any history. Returns the number, its unit, and the reps for loaded lifts.
+fn headline(pe: &PlannedExercise, logs: &[WorkoutLog]) -> (String, &'static str, Option<u8>) {
+    let t = next_target(pe, logs);
+    match t.step {
+        Step::Start => (format!("{}–{}", pe.rep_min, pe.rep_max), "reps", None),
+        _ if t.weight_kg > 0.0 => (fmt_kg(t.weight_kg), "kg", Some(t.reps)),
+        _ => (t.reps.to_string(), "reps", None),
+    }
+}
+
 fn total_sets(w: &WorkoutLog) -> usize {
     w.exercises.iter().map(|e| e.sets.len()).sum()
 }
@@ -159,8 +170,8 @@ fn SessionPicker() -> impl IntoView {
                         <span class="empty-ico">
                             <Svg icon=Icon::Calendar />
                         </span>
-                        <p>"No plan yet. Make one in the Plan tab."</p>
-                        <button class="primary" on:click=move |_| tab.set(Tab::Plan)>
+                        <p>"No plan yet. Make one in the Program tab."</p>
+                        <button class="primary" on:click=move |_| tab.set(Tab::Program)>
                             "Make a plan"
                         </button>
                     </section>
@@ -233,10 +244,26 @@ fn SessionPicker() -> impl IntoView {
                             }
                         })
                         .collect_view();
+                    // The Tag leads with the session's first lift: the one to warm up for.
+                    let tag = s.exercises.first().map(|pe| {
+                        let (big, unit, reps) = headline(pe, &d.logs);
+                        let lift = exercise(&pe.exercise_id).map_or("Unknown exercise", |e| e.name);
+                        view! {
+                            <p class="tag-num">
+                                {big}
+                                " "
+                                <small>{unit}</small>
+                                {reps.map(|r| view! { <span class="tag-x">{format!(" × {r}")}</span> })}
+                            </p>
+                            <p class="tag-sub">{format!("{lift} · first lift")}</p>
+                        }
+                    });
                     view! {
                         <section class="card next">
-                            <p class="eyebrow">"Next up"</p>
-                            <h2>{s.name.clone()}</h2>
+                            <div class="tag">
+                                <h2>{s.name.clone()}</h2>
+                                {tag}
+                            </div>
                             <div class="chips">
                                 <span class="chip">
                                     <Svg icon=Icon::Clock />

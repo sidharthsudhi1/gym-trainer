@@ -21,13 +21,27 @@ export const EQUIPMENT = ['Barbell', 'Dumbbells', 'Cable station', 'Machines', '
 
 export async function open(page, path = '/') {
   await page.goto(path);
-  await expect(page.locator('nav.tabs button')).toHaveCount(5);
+  await expect(page.locator('nav.tabs button')).toHaveCount(4);
 }
 
-export const tab = (page, name) => page.locator('nav.tabs button', { hasText: name }).click();
+/** Switches tab, closing the settings sheet first if it is open. */
+export async function tab(page, name) {
+  const sheet = page.getByRole('dialog', { name: 'Settings' });
+  if (await sheet.isVisible()) {
+    await sheet.getByRole('button', { name: 'Close' }).click();
+    await expect(sheet).toBeHidden();
+  }
+  await page.locator('nav.tabs button', { hasText: name }).click();
+}
+
+/** Opens the settings sheet (backup and storage). */
+export async function settings(page) {
+  await page.getByRole('button', { name: 'Settings' }).click();
+  await expect(page.getByRole('dialog', { name: 'Settings' })).toBeVisible();
+}
 
 export async function makePlan(page, { goal, days, minutes, sets, equipment } = {}) {
-  await tab(page, 'Plan');
+  await tab(page, 'Program');
   // Once a plan exists, the setup form folds away behind an Edit button.
   const edit = page.locator('.setup-head button[aria-expanded="false"]');
   if (await edit.count()) await edit.click();
@@ -52,12 +66,12 @@ export const stored = (page) => page.evaluate(() => JSON.parse(localStorage.getI
 export async function seed(page, data) {
   await page.evaluate((json) => localStorage.setItem('gym-trainer', json), JSON.stringify(data));
   await page.reload();
-  await expect(page.locator('nav.tabs button')).toHaveCount(5);
+  await expect(page.locator('nav.tabs button')).toHaveCount(4);
 }
 
 /** Starts the session card whose heading starts with `name`. */
 export async function startSession(page, name) {
-  await tab(page, 'Workout');
+  await tab(page, 'Today');
   const card = page.locator('main section.card').filter({ has: page.locator('h2', { hasText: name }) });
   await card.getByRole('button', { name: 'Start' }).click();
   await expect(page.locator('h2.page')).toHaveText(name);

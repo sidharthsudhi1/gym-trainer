@@ -226,7 +226,7 @@ test.describe('auto progression', () => {
       exercises: [{ planned: bench, sets: [{ weight_kg: 60, reps: 8, rir: 2, done: true }] }],
     }];
     await seed(page, saved);
-    await tab(page, 'Workout');
+    await tab(page, 'Today');
     await expect(page.locator('section.card.next ul.preview li').first()).toContainText('3 × 9 · 60 kg');
   });
 });

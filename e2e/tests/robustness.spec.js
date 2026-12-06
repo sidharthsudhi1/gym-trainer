@@ -1,4 +1,4 @@
-import { test, expect, open, tab, makePlan, stored, startSession, logSet, data, planned } from './helpers.js';
+import { test, expect, open, tab, settings, makePlan, stored, startSession, logSet, data, planned } from './helpers.js';
 
 test('two open copies of the app do not overwrite each other', async ({ context }) => {
   // e.g. the installed app plus a browser tab on Android, which share storage.
@@ -21,14 +21,14 @@ test('two open copies of the app do not overwrite each other', async ({ context 
 
 test('text from an imported file is shown as text and never run', async ({ page }) => {
   await open(page);
-  await tab(page, 'Data');
+  await settings(page);
   const evil = '<img src=x onerror="window.__pwned=1">';
   const backup = data({ plan: { sessions: [{ name: evil, exercises: [planned('bench-press')] }], warnings: [evil] } });
   await page.locator('input[type=file]').setInputFiles({ name: 'b.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(backup)) });
   await page.getByRole('button', { name: 'Replace' }).click();
-  await tab(page, 'Plan');
+  await tab(page, 'Program');
   await expect(page.locator('.warn li').first()).toHaveText(evil);
-  await tab(page, 'Workout');
+  await tab(page, 'Today');
   await expect(page.locator('main h2').first()).toContainText('<img src=x');
   expect(await page.locator('main img').count()).toBe(0);
   expect(await page.evaluate(() => window.__pwned)).toBeUndefined();
@@ -48,7 +48,7 @@ test.describe('long sessions (Chromium)', () => {
         const nextTask = () => new Promise((r) => { const c = new MessageChannel(); c.port1.onmessage = r; c.port2.postMessage(0); });
         for (let i = 0; i < n; i++) {
           if (kind === 'tabs') {
-            for (const t of [0, 2, 3, 1]) { document.querySelectorAll('nav.tabs button')[t].click(); await nextTask(); }
+            for (const t of [1, 2, 3, 0]) { document.querySelectorAll('nav.tabs button')[t].click(); await nextTask(); }
           } else {
             const kg = document.querySelector('input[aria-label="Weight in kg"]');
             kg.value = String(40 + (i % 60));

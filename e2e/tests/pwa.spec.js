@@ -58,9 +58,9 @@ test.describe('offline and updates', () => {
     await waitForOfflineReady(page);
     await context.setOffline(true);
     await page.reload();
-    await expect(page.locator('nav.tabs button')).toHaveCount(5);
+    await expect(page.locator('nav.tabs button')).toHaveCount(4);
     await makePlan(page);
-    await tab(page, 'Workout');
+    await tab(page, 'Today');
     await expect(page.locator('section.card.next')).toBeVisible();
     await context.setOffline(false);
   });
@@ -74,7 +74,7 @@ test.describe('offline and updates', () => {
     expect(scope).toBe('http://127.0.0.1:4174/gym-trainer/');
     await context.setOffline(true);
     await page.reload();
-    await tab(page, 'Workout');
+    await tab(page, 'Today');
     await expect(page.locator('section.card.next')).toBeVisible();
     await context.setOffline(false);
   });

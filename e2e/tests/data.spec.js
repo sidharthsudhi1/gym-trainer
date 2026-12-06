@@ -1,5 +1,5 @@
 import fs from 'node:fs';
-import { test, expect, open, tab, makePlan, stored, seed, startSession, logSet, data, workout, DAY } from './helpers.js';
+import { test, expect, open, tab, settings, makePlan, stored, seed, startSession, logSet, data, workout, DAY } from './helpers.js';
 
 const file = (name, body, mimeType = 'application/json') => ({ name, mimeType, buffer: Buffer.from(body) });
 const importFile = (page, f) => page.locator('input[type=file]').setInputFiles(f);
@@ -11,7 +11,7 @@ test('export downloads exactly what is stored', async ({ page }) => {
   await logSet(page, 0, { kg: 60, reps: 8, rir: 2 });
   await page.getByRole('button', { name: 'Finish workout' }).click();
   const before = await stored(page);
-  await tab(page, 'Data');
+  await settings(page);
   const [download] = await Promise.all([
     page.waitForEvent('download'),
     page.getByRole('button', { name: 'Export backup' }).click(),
@@ -28,7 +28,7 @@ test('import asks first, and Cancel changes nothing', async ({ page }) => {
   await open(page);
   await makePlan(page);
   const before = await stored(page);
-  await tab(page, 'Data');
+  await settings(page);
   const backup = data({ logs: [workout(1, [['bench-press', [[50, 8, 2]]]]), workout(2, [['back-squat', [[90, 5, 2]]]])] });
   await importFile(page, file('backup.json', JSON.stringify(backup)));
   await expect(page.getByText('Replace everything on this phone with this backup (2 workouts)?')).toBeVisible();
@@ -40,7 +40,7 @@ test('import asks first, and Cancel changes nothing', async ({ page }) => {
 test('import replaces everything and the same file can be picked twice', async ({ page }) => {
   await open(page);
   await makePlan(page);
-  await tab(page, 'Data');
+  await settings(page);
   const backup = data({ logs: [workout(Date.now() - DAY, [['bench-press', [[50, 8, 2]]]])] });
   for (let round = 0; round < 2; round++) {
     await importFile(page, file('backup.json', JSON.stringify(backup)));
@@ -56,7 +56,7 @@ test('rejects files that are not backups', async ({ page }) => {
   await open(page);
   await makePlan(page);
   const before = await stored(page);
-  await tab(page, 'Data');
+  await settings(page);
   const bad = [
     file('broken.json', '{"version": 1, "logs": ['),
     file('other.json', '{"hello": "world"}'),
@@ -74,12 +74,12 @@ test('rejects files that are not backups', async ({ page }) => {
 
 test('a backup with a workout in progress resumes it', async ({ page }) => {
   await open(page);
-  await tab(page, 'Data');
+  await settings(page);
   const active = workout(Date.now(), [['back-squat', [[100, 5, 2]]]], 'Lower A');
   active.exercises[0].sets.push({ weight_kg: 100, reps: 0, rir: null, done: false });
   await importFile(page, file('b.json', JSON.stringify(data({ active }))));
   await page.getByRole('button', { name: 'Replace' }).click();
-  await tab(page, 'Workout');
+  await tab(page, 'Today');
   await expect(page.locator('h2.page')).toHaveText('Lower A');
   await expect(page.locator('.set.done')).toHaveCount(1);
   await expect(page.getByLabel('Weight in kg').nth(1)).toHaveValue('100');

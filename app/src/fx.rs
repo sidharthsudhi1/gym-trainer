@@ -8,10 +8,46 @@
 //!   in style.css.
 //!
 //! Everything stands still when the phone asks for reduced motion.
+//!
+//! Sheet motion runs on anime.js through `js/motion.js` (`window.gtMotion`).
+//! If that script is missing, the calls fail quietly and nothing animates.
 
 use leptos::prelude::*;
+use std::cell::Cell;
 use std::f64::consts::PI;
+use std::rc::Rc;
 use std::time::Duration;
+use wasm_bindgen::prelude::*;
+
+#[wasm_bindgen]
+extern "C" {
+    #[wasm_bindgen(catch, js_namespace = gtMotion, js_name = sheetIn)]
+    fn js_sheet_in(el: &web_sys::Element) -> Result<(), JsValue>;
+    #[wasm_bindgen(catch, js_namespace = gtMotion, js_name = sheetOut)]
+    fn js_sheet_out(el: &web_sys::Element, done: &js_sys::Function) -> Result<(), JsValue>;
+}
+
+/// Slides a bottom sheet's panel up into view.
+pub fn sheet_in(el: &web_sys::Element) {
+    let _ = js_sheet_in(el);
+}
+
+/// Slides the panel down, then runs `done`. Runs `done` at once if motion.js
+/// is unavailable, so the sheet always closes.
+pub fn sheet_out(el: &web_sys::Element, done: impl FnOnce() + 'static) {
+    let slot = Rc::new(Cell::new(Some(done)));
+    let from_js = slot.clone();
+    let callback = Closure::once_into_js(move || {
+        if let Some(f) = from_js.take() {
+            f();
+        }
+    });
+    if js_sheet_out(el, callback.unchecked_ref()).is_err()
+        && let Some(f) = slot.take()
+    {
+        f();
+    }
+}
 
 /// Whether the phone asks for less motion (an accessibility setting).
 pub fn reduced_motion() -> bool {
@@ -99,8 +135,9 @@ pub fn Ticker(value: i64) -> impl IntoView {
     view! { <span class="ticker">{move || fmt_int(shown.get())}</span> }
 }
 
+/// The app's palette: Hevy blue, PR gold, done green, Tag white.
 const CONFETTI_COLORS: [&str; 6] = [
-    "#14b8a6", "#f59e0b", "#3b82f6", "#ec4899", "#22c55e", "#a855f7",
+    "#1d83ea", "#f5b300", "#22c55e", "#f4f4f0", "#4da3f5", "#f87171",
 ];
 
 /// A one-off burst of paper bits over the whole screen. Hidden from screen

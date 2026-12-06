@@ -1,0 +1,74 @@
+# Product
+
+<!-- impeccable:product-schema 1 -->
+
+## Platform
+
+web
+
+An installable PWA used from the iPhone home screen (Safari). Mobile web, not native, but it should follow iOS habits where the web allows.
+
+## Users
+
+One user: the owner, training alone at the gym. Nobody else uses the app; there are no accounts, sharing or social features.
+
+They use it two ways in the same session: phone in hand between sets (logging with one thumb), and phone in a pocket during rest (the rest alert and the next set must be readable at a glance).
+
+## Product Purpose
+
+A digital personal trainer. The app decides the training so the user only has to show up, lift and log:
+
+- builds the weekly plan and picks the exercises from research rules (goal, days, session length, equipment);
+- sets each session's weights and reps through auto progression;
+- adjusts on bad days: readiness, deloads, swaps when something hurts or equipment is taken;
+- explains every decision in plain words, with sources.
+
+Success: the user trusts the app's call for today's session and stops planning training in their head.
+
+## Positioning
+
+Unlike logging apps such as Hevy, the plan and the numbers come from a rules engine built on cited research (ACSM 2026, Pelland et al., Refalo 2023, Singer 2024), and an AI coach that sees the user's plan and history explains them. The coach must also be able to change the plan through chat: when the week goes off plan, the user tells the coach and the coach reshapes the week or individual sessions. The rules engine still sets the weights and reps.
+
+## Operating Context
+
+- In the gym, often one-handed, sometimes with sweaty hands, in bright or dim light.
+- The screen may lock during rest; on iPhone there is no vibration API, so rest alerts need sound and a screen that stays on.
+- Weeks don't always go as planned: missed days, travel, short sessions. Rescheduling a week or a session through the coach is a normal workflow, not an edge case.
+- Weekly coach check-in and post-workout review.
+
+## Capabilities and Constraints
+
+- Stack: Rust. `engine/` holds all training rules (tested natively); `app/` is a Leptos 0.8 CSR app compiled to WASM with Trunk; `worker/` is a Cloudflare Worker relaying coach requests to DeepInfra (DeepSeek V4 Flash).
+- Offline-first: data lives on the phone (localStorage), with JSON backup and import. No server besides the coach relay. Free to host (GitHub Pages under the `/gym-trainer/` subpath).
+- The rules engine owns weights, reps, sets and volume. The coach explains and proposes changes; it does not invent numbers.
+- Current features: plan generator, workout logging with rest timer, auto progression, records, progress (weekly volume per muscle, estimated max history), coach chat with workout review and weekly check-in, backup.
+- Planned features (from the Hevy comparison): rest alerts that work on iPhone (wake lock, sound), exercise swaps, deleting sets, prefilled target reps, per-set previous values, warm-up sets and set types, notes, editing past workouts, form cues per exercise, bodyweight and measurements, readiness check, deloads and training blocks, focus muscles and injuries, coach-driven plan changes.
+- Test suite: Playwright in Chromium (Android) and WebKit (iPhone), covering accessibility (axe, WCAG 2.1 AA), reduced motion, small screens, offline use and long histories.
+
+## Brand Commitments
+
+User-stated, binding for the redesign:
+- Use Hevy's colour scheme as the reference (hevyapp.com: blue `#1D83EA` / `#1780EA` on near-black `#010101` / `#0A0A0A`).
+- Use anime.js for animation.
+- Use Magic UI (magicui.design) patterns. Magic UI is React-only, so its components are ported to Leptos and CSS, as `app/src/fx.rs` already does.
+- Thaw UI was considered and rejected.
+- The app should look like a modern personal-trainer app.
+
+Name: "Gym Trainer".
+
+## Evidence on Hand
+
+- Research citations behind the rules are listed in README.md and on the Plan screen.
+- No exercise demo media or form-cue content exists yet; do not invent images or videos of exercises.
+
+## Product Principles
+
+1. The trainer decides; the user lifts. Every screen answers "what do I do now?" before anything else.
+2. Every decision is explained and traceable to a rule or a source.
+3. The plan bends to real life: changing the week through the coach is a first-class flow.
+4. Glanceable in the gym: readable in two seconds, usable with one thumb.
+5. Private and offline by default: data stays on the phone.
+
+## Accessibility & Inclusion
+
+WCAG 2.1 AA (enforced by axe in the e2e suite), respects reduced motion, works on small screens.

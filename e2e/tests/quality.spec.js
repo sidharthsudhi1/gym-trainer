@@ -1,5 +1,5 @@
 import AxeBuilder from '@axe-core/playwright';
-import { test, expect, open, tab, makePlan, stored, seed, startSession, logSet, DAY } from './helpers.js';
+import { test, expect, open, tab, settings, makePlan, stored, seed, startSession, logSet, DAY } from './helpers.js';
 
 /** Waits for running animations to end (infinite ones, like the shimmer, are skipped). */
 const settle = (page) =>
@@ -54,7 +54,7 @@ test.describe('accessibility (Chromium)', () => {
       await tab(page, 'Progress');
       await page.locator('details summary').first().click();
       await scan('progress');
-      await tab(page, 'Data');
+      await settings(page);
       const backup = JSON.stringify(await stored(page));
       await page.locator('input[type=file]').setInputFiles({ name: 'b.json', mimeType: 'application/json', buffer: Buffer.from(backup) });
       await expect(page.getByRole('button', { name: 'Replace' })).toBeVisible();
@@ -65,7 +65,7 @@ test.describe('accessibility (Chromium)', () => {
 
   test('keyboard reaches export and import', async ({ page }) => {
     await open(page);
-    await tab(page, 'Data');
+    await settings(page);
     const reached = [];
     for (let i = 0; i < 12; i++) {
       await page.keyboard.press('Tab');
@@ -89,14 +89,15 @@ test('no sideways scrolling or clipped entries from 320 px to desktop', async ({
   await page.getByLabel('Weight in kg').first().fill('102.5');
   for (const width of [320, 360, 390, 768, 1280]) {
     await page.setViewportSize({ width, height: 800 });
-    for (const name of ['Plan', 'Workout', 'Progress', 'Coach', 'Data']) {
-      await tab(page, name);
+    for (const name of ['Program', 'Today', 'Progress', 'Coach', 'Settings']) {
+      if (name === 'Settings') await settings(page);
+      else await tab(page, name);
       const overflow = await page.evaluate(
         () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
       );
       expect(overflow, `${name} at ${width}px`).toBeLessThanOrEqual(0);
     }
-    await tab(page, 'Workout');
+    await tab(page, 'Today');
     const clipped = await page.getByLabel('Weight in kg').first().evaluate((el) => el.scrollWidth > el.clientWidth);
     expect(clipped, `"102.5" clipped at ${width}px`).toBe(false);
   }
@@ -132,7 +133,7 @@ test.describe('performance (Chromium, phone-speed CPU)', () => {
 
     const t0 = Date.now();
     await page.reload();
-    await expect(page.locator('nav.tabs button')).toHaveCount(5);
+    await expect(page.locator('nav.tabs button')).toHaveCount(4);
     const loadMs = Date.now() - t0;
 
     await startSession(page, 'Upper A');
