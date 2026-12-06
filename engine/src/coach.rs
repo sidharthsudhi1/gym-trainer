@@ -4,7 +4,7 @@
 
 use crate::catalog::{Muscle, exercise};
 use crate::data::AppData;
-use crate::log::{WorkoutLog, exercise_history, fmt_kg, logged_exercise_ids};
+use crate::log::{Feel, SetKind, WorkoutLog, exercise_history, fmt_kg, logged_exercise_ids};
 use crate::program::{Goal, PlannedExercise, fmt_rest};
 use crate::progression::next_target;
 use crate::volume::{fmt_sets, logged_volume, sets};
@@ -26,7 +26,10 @@ pub const RULES: &str = "\
 - Weekly volume counts a set fully for its main muscle and half for each helper muscle.
 - Progression: one more rep each session inside the rep range; once every set reaches the top \
 with reps in reserve, add the smallest load step (2.5 kg, or the next dumbbell); about 10% lighter \
-after missing the bottom of the range twice in a row (ACSM 2009, Graham and Cleather 2021).";
+after missing the bottom of the range twice in a row (ACSM 2009, Graham and Cleather 2021).
+- Warm-up sets don't count toward volume, records or progression; drop sets count toward volume only.
+- Rough day (two of sleep, energy and soreness poor before a session): one set fewer on each exercise, \
+same weights; poor sleep hurts repeated hard sets more than strength itself (Knowles et al. 2018).";
 
 fn dose(pe: &PlannedExercise) -> String {
     format!(
@@ -44,8 +47,30 @@ fn name(id: &str) -> &'static str {
     exercise(id).map_or("Unknown exercise", |e| e.name)
 }
 
+fn feel(f: Feel) -> &'static str {
+    match f {
+        Feel::Poor => "poor",
+        Feel::Okay => "okay",
+        Feel::Good => "good",
+    }
+}
+
 fn workout_lines(out: &mut String, w: &WorkoutLog, date: &dyn Fn(i64) -> String) {
     let _ = writeln!(out, "{}, {}:", date(w.started_ms), w.session_name);
+    if let Some(r) = w.readiness {
+        let _ = writeln!(
+            out,
+            "Before: sleep {}, energy {}, freshness {}{}",
+            feel(r.sleep),
+            feel(r.energy),
+            feel(r.soreness),
+            if r.rough() {
+                " (rough day: one set fewer per exercise)"
+            } else {
+                ""
+            }
+        );
+    }
     for e in &w.exercises {
         let sets = e
             .sets
@@ -57,9 +82,20 @@ fn workout_lines(out: &mut String, w: &WorkoutLog, date: &dyn Fn(i64) -> String)
                 } else {
                     format!("{} reps", s.reps)
                 };
-                match s.rir {
-                    Some(r) => format!("{lift} ({r} in reserve)"),
-                    None => lift,
+                let mut tags = Vec::new();
+                match s.kind {
+                    SetKind::Normal => {}
+                    SetKind::Warmup => tags.push("warm-up".to_string()),
+                    SetKind::Drop => tags.push("drop set".to_string()),
+                    SetKind::Failure => tags.push("to failure".to_string()),
+                }
+                if let Some(r) = s.rir {
+                    tags.push(format!("{r} in reserve"));
+                }
+                if tags.is_empty() {
+                    lift
+                } else {
+                    format!("{lift} ({})", tags.join(", "))
                 }
             })
             .collect::<Vec<_>>();
@@ -70,6 +106,9 @@ fn workout_lines(out: &mut String, w: &WorkoutLog, date: &dyn Fn(i64) -> String)
                 name(&e.planned.exercise_id),
                 sets.join(", ")
             );
+            if !e.note.is_empty() {
+                let _ = writeln!(out, "  Athlete's note: {}", e.note);
+            }
         }
     }
 }
@@ -236,10 +275,14 @@ mod tests {
                         reps,
                         rir: Some(2),
                         done: true,
+                        ..SetLog::default()
                     };
                     2
                 ],
+                note: String::new(),
+                swapped_from: None,
             }],
+            readiness: None,
         }
     }
 
@@ -313,6 +356,27 @@ mod tests {
         assert!(text.contains("## Coach notes from earlier chats (lasting facts, date last updated)\n- Left knee sore on deep squats (day 3)\n"));
         assert!(!text.contains("Trains before work"));
         assert!(!context(&AppData::default(), 0, &date).contains("Coach notes"));
+    }
+
+    #[test]
+    fn set_kinds_readiness_and_notes_reach_the_coach() {
+        let mut w = bench(DAY_MS, 60.0, 8);
+        w.exercises[0].sets[0].kind = SetKind::Warmup;
+        w.exercises[0].sets[1].kind = SetKind::Failure;
+        w.exercises[0].sets[1].rir = None;
+        w.exercises[0].note = "Left shoulder pinched".into();
+        w.readiness = Some(crate::log::Readiness {
+            sleep: Feel::Poor,
+            energy: Feel::Poor,
+            soreness: Feel::Good,
+        });
+        let d = AppData {
+            logs: vec![w],
+            ..AppData::default()
+        };
+        let text = context(&d, 2 * DAY_MS, &date);
+        assert!(text.contains("Before: sleep poor, energy poor, freshness good (rough day: one set fewer per exercise)\n"));
+        assert!(text.contains("- Bench Press: 60 kg x 8 (warm-up, 2 in reserve), 60 kg x 8 (to failure)\n  Athlete's note: Left shoulder pinched\n"));
     }
 
     #[test]

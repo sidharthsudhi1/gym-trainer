@@ -115,6 +115,7 @@ test('a new plan resets the rotation but keeps the workout in progress', async (
   expect(saved.next_session).toBe(0);
   expect(saved.active.session_name).toBe('Lower A');
   await tab(page, 'Today');
+  await page.getByRole('button', { name: 'Resume workout' }).click();
   await expect(page.locator('h2.page')).toHaveText('Lower A');
 });
 

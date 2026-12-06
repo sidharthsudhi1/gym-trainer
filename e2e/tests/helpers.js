@@ -21,17 +21,27 @@ export const EQUIPMENT = ['Barbell', 'Dumbbells', 'Cable station', 'Machines', '
 
 export async function open(page, path = '/') {
   await page.goto(path);
-  await expect(page.locator('nav.tabs button')).toHaveCount(4);
+  // A workout in progress fills the screen instead of the tabs.
+  await expect(page.locator('nav.tabs, main.workout')).toHaveCount(1);
+  if (await page.locator('nav.tabs').count()) await expect(page.locator('nav.tabs button')).toHaveCount(4);
 }
 
-/** Switches tab, closing the settings sheet first if it is open. */
+/** Switches tab, closing the settings sheet or minimising the workout first. */
 export async function tab(page, name) {
   const sheet = page.getByRole('dialog', { name: 'Settings' });
   if (await sheet.isVisible()) {
     await sheet.getByRole('button', { name: 'Close' }).click();
     await expect(sheet).toBeHidden();
   }
+  const minimise = page.getByRole('button', { name: 'Minimise workout' });
+  if (await minimise.isVisible()) await minimise.click();
   await page.locator('nav.tabs button', { hasText: name }).click();
+}
+
+/** Back to the workout in progress from the bar above the tabs. */
+export async function resume(page) {
+  await page.locator('.wk-mini').click();
+  await expect(page.locator('main.workout')).toBeVisible();
 }
 
 /** Opens the settings sheet (backup and storage). */
@@ -73,7 +83,9 @@ export async function seed(page, data) {
 export async function startSession(page, name) {
   await tab(page, 'Today');
   const card = page.locator('main section.card').filter({ has: page.locator('h2', { hasText: name }) });
-  await card.getByRole('button', { name: 'Start' }).click();
+  await card.getByRole('button', { name: /^Start/ }).click();
+  // The readiness check is optional: start without answering.
+  await page.getByRole('dialog', { name: 'How do you feel?' }).getByRole('button', { name: 'Start workout' }).click();
   await expect(page.locator('h2.page')).toHaveText(name);
 }
 

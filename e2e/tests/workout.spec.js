@@ -52,12 +52,15 @@ test('typing never loses focus or characters', async ({ page }) => {
   await expect.poll(async () => (await firstSets(page))[0].weight_kg).toBe(102.5);
 });
 
-test('a set needs reps before it can be ticked', async ({ page }) => {
+test('reps start at the target, and a set with the reps cleared cannot be ticked', async ({ page }) => {
   await startSession(page, 'Upper A');
+  // First time on the lift: the bottom of the 6–10 range.
+  await expect(page.getByLabel('Reps', { exact: true }).first()).toHaveValue('6');
+  await page.getByLabel('Reps', { exact: true }).first().fill('');
   await page.getByRole('button', { name: 'Mark set done' }).first().click();
   await expect(page.getByLabel('Reps', { exact: true }).first()).toBeFocused();
   await expect(page.locator('.set.done')).toHaveCount(0);
-  await expect(page.locator('.rest')).toHaveCount(0);
+  await expect(page.locator('section.wk-tag h2')).toHaveText('Bench Press');
   expect((await firstSets(page))[0].done).toBe(false);
 });
 
@@ -134,11 +137,15 @@ test('any session can be started, and weights pre-fill from last time', async ({
   await logSet(page, 0, { kg: 80, reps: 8, rir: 2 });
   await logSet(page, 1, { kg: 80, reps: 7, rir: 1 });
   await page.getByRole('button', { name: 'Finish workout' }).click();
+  await page.getByRole('button', { name: 'Done' }).click();
   await startSession(page, 'Upper A');
-  await expect(page.locator('.last').first()).toHaveText('Last time: 80 kg × 8, 80 kg × 7');
-  const kg = page.locator('main section.card').first().getByLabel('Weight in kg');
+  const card = page.locator('main section.ex-card').first();
+  await expect(card.locator('.prev')).toHaveText(['80 × 8', '80 × 7', '–']);
+  const kg = card.getByLabel('Weight in kg');
   await expect(kg.nth(0)).toHaveValue('80');
   await expect(kg.nth(2)).toHaveValue('80');
+  // 7 was inside the range, so every set aims one rep above the first set's 8.
+  await expect(card.getByLabel('Reps', { exact: true }).nth(0)).toHaveValue('9');
   await page.getByRole('button', { name: 'Finish workout' }).click();
   // Starting the last session out of order still moves the rotation on from it.
   await startSession(page, 'Lower B');

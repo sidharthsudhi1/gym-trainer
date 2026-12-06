@@ -77,7 +77,12 @@ impl AppData {
         .expect("app data always serialises")
     }
 
-    pub fn start_workout(&mut self, session_index: usize, now_ms: i64) {
+    pub fn start_workout(
+        &mut self,
+        session_index: usize,
+        now_ms: i64,
+        readiness: Option<crate::log::Readiness>,
+    ) {
         let Some(session) = self
             .plan
             .as_ref()
@@ -90,7 +95,35 @@ impl AppData {
             session_index,
             &self.logs,
             now_ms,
+            readiness,
         ));
+    }
+
+    /// Swaps exercise `ei` of the workout in progress. With `for_good`, the
+    /// plan's session uses the new exercise from now on too.
+    pub fn swap_exercise(&mut self, ei: usize, exercise_id: &str, for_good: bool) {
+        let Some(w) = self.active.as_mut() else {
+            return;
+        };
+        // The plan's own exercise, even after an earlier swap for today.
+        let Some(plan_id) = w.exercises.get(ei).map(|e| {
+            e.swapped_from
+                .clone()
+                .unwrap_or_else(|| e.planned.exercise_id.clone())
+        }) else {
+            return;
+        };
+        w.swap(ei, exercise_id, &self.logs);
+        if for_good
+            && let Some(pe) = self
+                .plan
+                .as_mut()
+                .and_then(|p| p.sessions.get_mut(w.session_index))
+                .and_then(|s| s.exercises.iter_mut().find(|pe| pe.exercise_id == plan_id))
+        {
+            pe.exercise_id = exercise_id.to_string();
+            w.exercises[ei].swapped_from = None;
+        }
     }
 
     /// Saves completed sets to the log and moves the rotation on.
@@ -125,7 +158,7 @@ mod tests {
     #[test]
     fn finishing_keeps_done_sets_and_advances_rotation() {
         let mut data = with_plan();
-        data.start_workout(0, 1_000);
+        data.start_workout(0, 1_000, None);
         let first = &mut data.active.as_mut().unwrap().exercises[0].sets[0];
         first.weight_kg = 80.0;
         first.reps = 8;
@@ -141,7 +174,7 @@ mod tests {
     #[test]
     fn empty_workout_is_dropped() {
         let mut data = with_plan();
-        data.start_workout(2, 1_000);
+        data.start_workout(2, 1_000, None);
         data.finish_workout();
         assert!(data.logs.is_empty());
         assert_eq!(data.next_session, 0);
@@ -150,21 +183,101 @@ mod tests {
     #[test]
     fn next_workout_starts_from_last_weight() {
         let mut data = with_plan();
-        data.start_workout(0, 1_000);
+        data.start_workout(0, 1_000, None);
         let first = &mut data.active.as_mut().unwrap().exercises[0].sets[0];
         first.weight_kg = 82.5;
         first.reps = 8;
         first.done = true;
         data.finish_workout();
         // Same session again, so the same first exercise.
-        data.start_workout(0, 2_000);
+        data.start_workout(0, 2_000, None);
         assert_eq!(data.active.unwrap().exercises[0].sets[0].weight_kg, 82.5);
+    }
+
+    #[test]
+    fn sets_start_on_target_and_a_rough_day_drops_one() {
+        use crate::log::{Feel, Readiness};
+        let mut data = with_plan();
+        data.start_workout(0, 1_000, None);
+        let w = data.active.take().unwrap();
+        let pe = &data.plan.as_ref().unwrap().sessions[0].exercises[0];
+        assert_eq!(w.exercises[0].sets.len(), usize::from(pe.sets));
+        // First time: reps start at the bottom of the range.
+        assert!(w.exercises[0].sets.iter().all(|s| s.reps == pe.rep_min));
+
+        let rough = Readiness {
+            sleep: Feel::Poor,
+            energy: Feel::Okay,
+            soreness: Feel::Poor,
+        };
+        data.start_workout(0, 1_000, Some(rough));
+        let w = data.active.take().unwrap();
+        assert_eq!(w.readiness, Some(rough));
+        for (e, pe) in w
+            .exercises
+            .iter()
+            .zip(&data.plan.as_ref().unwrap().sessions[0].exercises)
+        {
+            let want = if pe.sets > 2 { pe.sets - 1 } else { pe.sets };
+            assert_eq!(e.sets.len(), usize::from(want));
+            assert_eq!(e.planned.sets, want);
+        }
+        let one_poor = Readiness {
+            sleep: Feel::Poor,
+            energy: Feel::Good,
+            soreness: Feel::Okay,
+        };
+        assert!(!one_poor.rough());
+        assert_eq!(one_poor.sets(4), 4);
+        assert!(one_poor.advice().is_none() && rough.advice().is_some());
+    }
+
+    #[test]
+    fn swapping_today_only_leaves_the_plan_and_for_good_changes_it() {
+        let mut data = with_plan();
+        let old = data.plan.as_ref().unwrap().sessions[0].exercises[0]
+            .exercise_id
+            .clone();
+        let alt = crate::catalog::alternatives(&old, &data.settings.equipment)[0].id;
+        data.start_workout(0, 1_000, None);
+        data.swap_exercise(0, alt, false);
+        let e = &data.active.as_ref().unwrap().exercises[0];
+        assert_eq!(e.planned.exercise_id, alt);
+        assert_eq!(e.sets.len(), usize::from(e.planned.sets));
+        assert_eq!(
+            data.plan.as_ref().unwrap().sessions[0].exercises[0].exercise_id,
+            old
+        );
+
+        // A swap for good after one for today still replaces the plan's exercise.
+        let alt2 = crate::catalog::alternatives(&old, &data.settings.equipment)[1].id;
+        data.swap_exercise(0, alt2, true);
+        assert_eq!(
+            data.plan.as_ref().unwrap().sessions[0].exercises[0].exercise_id,
+            alt2
+        );
+        assert_eq!(
+            data.active.as_ref().unwrap().exercises[0].swapped_from,
+            None
+        );
+        data.swap_exercise(0, alt, true);
+        assert_eq!(
+            data.plan.as_ref().unwrap().sessions[0].exercises[0].exercise_id,
+            alt
+        );
+        // Nothing to swap without a workout in progress.
+        data.active = None;
+        data.swap_exercise(0, &old, true);
+        assert_eq!(
+            data.plan.as_ref().unwrap().sessions[0].exercises[0].exercise_id,
+            alt
+        );
     }
 
     #[test]
     fn backup_round_trips() {
         let mut data = with_plan();
-        data.start_workout(0, 1_000);
+        data.start_workout(0, 1_000, None);
         let restored = AppData::from_json(&data.to_json()).unwrap();
         assert_eq!(restored, data);
     }

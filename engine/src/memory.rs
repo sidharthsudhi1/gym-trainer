@@ -171,6 +171,7 @@ mod tests {
             session_index: 0,
             session_name: name.into(),
             exercises: Vec::new(),
+            readiness: None,
         }
     }
 

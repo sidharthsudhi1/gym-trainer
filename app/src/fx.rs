@@ -25,6 +25,33 @@ extern "C" {
     fn js_sheet_in(el: &web_sys::Element) -> Result<(), JsValue>;
     #[wasm_bindgen(catch, js_namespace = gtMotion, js_name = sheetOut)]
     fn js_sheet_out(el: &web_sys::Element, done: &js_sys::Function) -> Result<(), JsValue>;
+    #[wasm_bindgen(catch, js_namespace = gtMotion, js_name = roll)]
+    fn js_roll(el: &web_sys::Element) -> Result<(), JsValue>;
+    #[wasm_bindgen(catch, js_namespace = gtAlerts, js_name = unlock)]
+    fn js_unlock_sound() -> Result<(), JsValue>;
+    #[wasm_bindgen(catch, js_namespace = gtAlerts, js_name = beep)]
+    fn js_beep() -> Result<(), JsValue>;
+    #[wasm_bindgen(catch, js_namespace = gtAlerts, js_name = keepAwake)]
+    fn js_keep_awake(on: bool) -> Result<(), JsValue>;
+}
+
+/// Rolls a changed number up into place.
+pub fn roll(el: &web_sys::Element) {
+    let _ = js_roll(el);
+}
+
+/// Lets the rest beep play later. Call from a tap: iOS only starts audio then.
+pub fn unlock_sound() {
+    let _ = js_unlock_sound();
+}
+
+pub fn beep() {
+    let _ = js_beep();
+}
+
+/// Keeps the screen on (or lets it sleep again).
+pub fn keep_awake(on: bool) {
+    let _ = js_keep_awake(on);
 }
 
 /// Slides a bottom sheet's panel up into view.

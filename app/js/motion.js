@@ -14,6 +14,16 @@
       });
     },
 
+    /** The Tag's number rolls up into place when it changes. It never fades,
+     *  so it stays readable even if the animation is cut short. */
+    roll(el) {
+      if (still()) return;
+      anime.animate(el, {
+        translateY: ['55%', '0%'],
+        ease: anime.spring({ bounce: 0.2, duration: 320 }),
+      });
+    },
+
     /** The sheet drops out of view, then `done` runs (it closes the dialog). */
     sheetOut(el, done) {
       if (still()) {

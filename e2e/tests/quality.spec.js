@@ -40,14 +40,31 @@ test.describe('accessibility (Chromium)', () => {
         }
       };
       await scan('plan');
-      await startSession(page, 'Full Body A');
+      await tab(page, 'Today');
+      await page.getByRole('button', { name: 'Start workout' }).click();
+      const check = page.getByRole('dialog', { name: 'How do you feel?' });
+      await check.getByRole('button', { name: 'Poor' }).click();
+      await check.getByRole('button', { name: 'Low' }).click();
+      await scan('readiness check');
+      await check.getByRole('button', { name: 'Start workout' }).click();
       await logSet(page, 0, { kg: 60, reps: 8, rir: 2 });
       await scan('workout, resting');
       // axe skips symbols like ✓, so check the ticked state by hand (WCAG 1.4.11: 3:1).
       expect(await contrast(page, '.set.done .tick')).toBeGreaterThanOrEqual(3);
-      await page.clock.fastForward(130_000);
-      await expect(page.locator('.rest.over')).toBeVisible();
+      await page.clock.fastForward(121_000);
+      await expect(page.locator('section.wk-tag.go')).toBeVisible();
       await scan('workout, rest over');
+      await page.getByRole('button', { name: /^Set 2,/ }).first().click();
+      await scan('set type sheet');
+      await page.getByRole('dialog', { name: 'Set type' }).getByRole('button', { name: 'Close' }).click();
+      await page.getByRole('button', { name: /^Options for/ }).first().click();
+      await scan('exercise options sheet');
+      await page.getByRole('dialog', { name: 'Exercise options' }).getByRole('button', { name: 'Close' }).click();
+      await page.locator('summary', { hasText: 'How to do it' }).first().click();
+      await scan('form cues');
+      await page.getByRole('button', { name: 'Minimise workout' }).click();
+      await scan('workout minimised');
+      await page.locator('.wk-mini').click();
       await page.getByRole('button', { name: 'Finish workout' }).click();
       await expect(page.locator('section.summary .tile').first()).toBeVisible();
       await scan('workout summary');
@@ -98,8 +115,18 @@ test('no sideways scrolling or clipped entries from 320 px to desktop', async ({
       expect(overflow, `${name} at ${width}px`).toBeLessThanOrEqual(0);
     }
     await tab(page, 'Today');
+    await page.locator('.wk-mini').click();
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    expect(overflow, `workout at ${width}px`).toBeLessThanOrEqual(0);
     const clipped = await page.getByLabel('Weight in kg').first().evaluate((el) => el.scrollWidth > el.clientWidth);
     expect(clipped, `"102.5" clipped at ${width}px`).toBe(false);
+    // The options button stays on the exercise's title row.
+    const head = page.locator('main section.ex-card .ex-head').first();
+    const [title, more] = await Promise.all([
+      head.locator('h3').boundingBox(),
+      head.getByRole('button', { name: /^Options for/ }).boundingBox(),
+    ]);
+    expect(more.y, `options button wrapped at ${width}px`).toBeLessThan(title.y + title.height);
   }
 });
 

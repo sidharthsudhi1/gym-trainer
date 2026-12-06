@@ -1,7 +1,54 @@
 //! Workout logging: starting a session, finishing it, and reading history.
 
 use crate::program::{PlannedExercise, Session};
+use crate::progression::next_target;
 use serde::{Deserialize, Serialize};
+
+/// What a set is for. Only normal and failure sets steer progression;
+/// warm-ups count for nothing but the session's progress.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SetKind {
+    #[default]
+    Normal,
+    Warmup,
+    /// A lighter set straight after a working set.
+    Drop,
+    /// Taken to failure on purpose.
+    Failure,
+}
+
+impl SetKind {
+    pub const ALL: [SetKind; 4] = [
+        SetKind::Normal,
+        SetKind::Warmup,
+        SetKind::Drop,
+        SetKind::Failure,
+    ];
+
+    pub fn is_normal(&self) -> bool {
+        *self == SetKind::Normal
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            SetKind::Normal => "Working set",
+            SetKind::Warmup => "Warm-up",
+            SetKind::Drop => "Drop set",
+            SetKind::Failure => "To failure",
+        }
+    }
+
+    /// The letter shown in place of the set number.
+    pub fn letter(self) -> Option<&'static str> {
+        match self {
+            SetKind::Normal => None,
+            SetKind::Warmup => Some("W"),
+            SetKind::Drop => Some("D"),
+            SetKind::Failure => Some("F"),
+        }
+    }
+}
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct SetLog {
@@ -10,12 +57,32 @@ pub struct SetLog {
     /// Reps in reserve: how many more reps were left in the tank.
     pub rir: Option<u8>,
     pub done: bool,
+    #[serde(default, skip_serializing_if = "SetKind::is_normal")]
+    pub kind: SetKind,
+}
+
+impl SetLog {
+    /// Counts toward volume and records: anything but a warm-up.
+    pub fn counts(&self) -> bool {
+        self.kind != SetKind::Warmup
+    }
+
+    /// Steers progression: normal and failure sets.
+    pub fn working(&self) -> bool {
+        matches!(self.kind, SetKind::Normal | SetKind::Failure)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ExerciseLog {
     pub planned: PlannedExercise,
     pub sets: Vec<SetLog>,
+    /// The athlete's note for this exercise in this workout.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub note: String,
+    /// The plan's exercise, when this one was swapped in for today.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub swapped_from: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -24,31 +91,91 @@ pub struct WorkoutLog {
     pub session_index: usize,
     pub session_name: String,
     pub exercises: Vec<ExerciseLog>,
+    /// How the athlete felt before starting, when they said.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub readiness: Option<Readiness>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Feel {
+    Poor,
+    Okay,
+    Good,
+}
+
+/// The three-tap check before a session.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Readiness {
+    pub sleep: Feel,
+    pub energy: Feel,
+    /// Good means fresh, poor means very sore.
+    pub soreness: Feel,
+}
+
+impl Readiness {
+    /// Two or more answers are poor.
+    pub fn rough(&self) -> bool {
+        [self.sleep, self.energy, self.soreness]
+            .iter()
+            .filter(|f| **f == Feel::Poor)
+            .count()
+            >= 2
+    }
+
+    /// Planned sets for today: one fewer on a rough day, never below two.
+    pub fn sets(&self, planned: u8) -> u8 {
+        if self.rough() && planned > 2 {
+            planned - 1
+        } else {
+            planned
+        }
+    }
+
+    /// What changes today and why, for the workout screen.
+    pub fn advice(&self) -> Option<&'static str> {
+        self.rough().then_some(
+            "Rough day: one set fewer on each exercise, same weights. Poor sleep and fatigue cut into repeated hard sets more than into strength itself, so the volume comes down, not the load.",
+        )
+    }
+}
+
+fn fresh_sets(pe: &PlannedExercise, history: &[WorkoutLog], count: u8) -> Vec<SetLog> {
+    let t = next_target(pe, history);
+    vec![
+        SetLog {
+            weight_kg: t.weight_kg,
+            reps: t.reps,
+            ..SetLog::default()
+        };
+        usize::from(count)
+    ]
 }
 
 impl WorkoutLog {
-    /// A fresh workout for `session`. Weights start at the auto-progression
-    /// target: last time's weight, or the next step up or down from it.
+    /// A fresh workout for `session`. Weights and reps start at the
+    /// auto-progression target, so a set on target is one tap. A rough
+    /// readiness check takes a set off each exercise.
     pub fn start(
         session: &Session,
         session_index: usize,
         history: &[WorkoutLog],
         now_ms: i64,
+        readiness: Option<Readiness>,
     ) -> Self {
         let exercises = session
             .exercises
             .iter()
             .map(|pe| {
-                let weight_kg = crate::progression::next_target(pe, history).weight_kg;
+                let mut planned = pe.clone();
+                if let Some(r) = readiness {
+                    planned.sets = r.sets(pe.sets);
+                }
                 ExerciseLog {
-                    planned: pe.clone(),
-                    sets: vec![
-                        SetLog {
-                            weight_kg,
-                            ..SetLog::default()
-                        };
-                        usize::from(pe.sets)
-                    ],
+                    sets: fresh_sets(&planned, history, planned.sets),
+                    planned,
+                    note: String::new(),
+                    swapped_from: None,
                 }
             })
             .collect();
@@ -57,6 +184,56 @@ impl WorkoutLog {
             session_index,
             session_name: session.name.clone(),
             exercises,
+            readiness,
+        }
+    }
+
+    /// Swaps exercise `ei` for `exercise_id` with the same sets and reps,
+    /// starting again from that exercise's own target.
+    pub fn swap(&mut self, ei: usize, exercise_id: &str, history: &[WorkoutLog]) {
+        if let Some(e) = self.exercises.get_mut(ei) {
+            let plan_id = e
+                .swapped_from
+                .take()
+                .unwrap_or_else(|| e.planned.exercise_id.clone());
+            e.swapped_from = (plan_id != exercise_id).then_some(plan_id);
+            e.planned.exercise_id = exercise_id.to_string();
+            let count = e.sets.len().clamp(1, usize::from(u8::MAX)) as u8;
+            e.sets = fresh_sets(&e.planned, history, count);
+        }
+    }
+
+    /// Moves exercise `from` to position `to`.
+    pub fn move_exercise(&mut self, from: usize, to: usize) {
+        if from < self.exercises.len() && to < self.exercises.len() {
+            let e = self.exercises.remove(from);
+            self.exercises.insert(to, e);
+        }
+    }
+
+    pub fn remove_exercise(&mut self, ei: usize) {
+        if ei < self.exercises.len() {
+            self.exercises.remove(ei);
+        }
+    }
+
+    pub fn delete_set(&mut self, ei: usize, si: usize) {
+        if let Some(e) = self.exercises.get_mut(ei)
+            && si < e.sets.len()
+        {
+            e.sets.remove(si);
+        }
+    }
+
+    /// Adds a set with the last set's weight and reps.
+    pub fn add_set(&mut self, ei: usize) {
+        if let Some(e) = self.exercises.get_mut(ei) {
+            let set = e.sets.last().map_or_else(SetLog::default, |s| SetLog {
+                weight_kg: s.weight_kg,
+                reps: s.reps,
+                ..SetLog::default()
+            });
+            e.sets.push(set);
         }
     }
 
@@ -108,6 +285,7 @@ pub fn exercise_history(history: &[WorkoutLog], exercise_id: &str) -> Vec<Histor
             let best = e
                 .sets
                 .iter()
+                .filter(|s| s.counts())
                 .max_by(|a, b| e1rm(a).total_cmp(&e1rm(b)).then(a.reps.cmp(&b.reps)))?;
             Some(HistoryEntry {
                 started_ms: w.started_ms,
@@ -118,13 +296,13 @@ pub fn exercise_history(history: &[WorkoutLog], exercise_id: &str) -> Vec<Histor
         .collect()
 }
 
-/// Total weight moved in completed sets: kg × reps.
+/// Total weight moved in completed sets: kg × reps. Warm-ups don't count.
 pub fn volume_kg(workout: &WorkoutLog) -> f32 {
     workout
         .exercises
         .iter()
         .flat_map(|e| &e.sets)
-        .filter(|s| s.done)
+        .filter(|s| s.done && s.counts())
         .map(|s| s.weight_kg * f32::from(s.reps))
         .sum()
 }
@@ -150,7 +328,7 @@ pub fn personal_records(history: &[WorkoutLog], workout: &WorkoutLog) -> Vec<(St
             let best = e
                 .sets
                 .iter()
-                .filter(|s| s.done)
+                .filter(|s| s.done && s.counts())
                 .map(e1rm)
                 .fold(0.0, f32::max);
             let before = exercise_history(history, id)
@@ -218,6 +396,7 @@ mod tests {
             reps,
             rir,
             done: true,
+            ..SetLog::default()
         }
     }
 
@@ -244,7 +423,10 @@ mod tests {
                     rest_s: 120,
                 },
                 sets,
+                note: String::new(),
+                swapped_from: None,
             }],
+            readiness: None,
         }
     }
 
@@ -288,6 +470,92 @@ mod tests {
         // A missed week ends the streak.
         assert_eq!(week_streak(&[5, 6, 8, 10], 10), 1);
         assert_eq!(week_streak(&[6, 7], 10), 0);
+    }
+
+    #[test]
+    fn warmups_count_for_nothing_but_drop_sets_add_volume() {
+        let mut warm = set(100.0, 5, Some(0));
+        warm.kind = SetKind::Warmup;
+        let mut drop = set(40.0, 10, Some(0));
+        drop.kind = SetKind::Drop;
+        let w = workout(
+            "bench-press",
+            vec![warm.clone(), set(60.0, 8, Some(2)), drop],
+        );
+        assert_eq!(volume_kg(&w), 60.0 * 8.0 + 40.0 * 10.0);
+        assert_eq!(sets_done(&w), 3);
+        // The heavy warm-up isn't the best set.
+        assert_eq!(
+            exercise_history(std::slice::from_ref(&w), "bench-press")[0]
+                .best
+                .weight_kg,
+            60.0
+        );
+        let before = workout("bench-press", vec![set(60.0, 8, Some(2))]);
+        let now = workout("bench-press", vec![warm, set(60.0, 8, Some(2))]);
+        assert!(personal_records(&[before], &now).is_empty());
+    }
+
+    #[test]
+    fn normal_sets_and_empty_notes_keep_the_stored_format() {
+        let w = workout("bench-press", vec![set(60.0, 8, None)]);
+        let json = serde_json::to_string(&w).unwrap();
+        assert!(!json.contains("kind") && !json.contains("note") && !json.contains("readiness"));
+        let mut warm = set(20.0, 10, None);
+        warm.kind = SetKind::Warmup;
+        assert!(
+            serde_json::to_string(&warm)
+                .unwrap()
+                .contains(r#""kind":"warmup""#)
+        );
+    }
+
+    #[test]
+    fn editing_a_workout_in_progress() {
+        let mut w = workout("bench-press", vec![set(60.0, 8, None), set(60.0, 7, None)]);
+        w.exercises.push(ExerciseLog {
+            note: String::new(),
+            swapped_from: None,
+            ..workout("db-curl", vec![set(12.0, 10, None)])
+                .exercises
+                .remove(0)
+        });
+        w.add_set(0);
+        assert_eq!(w.exercises[0].sets.len(), 3);
+        assert_eq!(
+            (
+                w.exercises[0].sets[2].weight_kg,
+                w.exercises[0].sets[2].reps
+            ),
+            (60.0, 7)
+        );
+        assert!(!w.exercises[0].sets[2].done);
+        w.delete_set(0, 0);
+        w.delete_set(0, 9);
+        assert_eq!(w.exercises[0].sets.len(), 2);
+        w.move_exercise(1, 0);
+        assert_eq!(w.exercises[0].planned.exercise_id, "db-curl");
+        w.move_exercise(0, 5);
+        assert_eq!(w.exercises[0].planned.exercise_id, "db-curl");
+        w.swap(0, "cable-curl", &[]);
+        assert_eq!(w.exercises[0].planned.exercise_id, "cable-curl");
+        assert_eq!(w.exercises[0].swapped_from.as_deref(), Some("db-curl"));
+        w.swap(0, "barbell-curl", &[]);
+        assert_eq!(w.exercises[0].swapped_from.as_deref(), Some("db-curl"));
+        w.swap(0, "db-curl", &[]);
+        assert_eq!(w.exercises[0].swapped_from, None);
+        w.swap(0, "cable-curl", &[]);
+        // A first attempt: no weight yet, reps at the bottom of the range.
+        assert_eq!(
+            (
+                w.exercises[0].sets[0].weight_kg,
+                w.exercises[0].sets[0].reps
+            ),
+            (0.0, 6)
+        );
+        w.remove_exercise(0);
+        w.remove_exercise(3);
+        assert_eq!(w.exercises.len(), 1);
     }
 
     #[test]

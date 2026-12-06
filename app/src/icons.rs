@@ -10,6 +10,7 @@ pub enum Icon {
     Calendar,
     Chart,
     Check,
+    ChevronDown,
     Clock,
     Close,
     Cloud,
@@ -18,6 +19,7 @@ pub enum Icon {
     Flame,
     Layers,
     Message,
+    More,
     Settings,
     Shield,
     Trophy,
@@ -35,6 +37,10 @@ impl Icon {
             }
             Icon::Chart => r#"<path d="M3 3v16a2 2 0 0 0 2 2h16"/><path d="m19 9-5 5-4-4-3 3"/>"#,
             Icon::Check => r#"<path d="M20 6 9 17l-5-5"/>"#,
+            Icon::ChevronDown => r#"<path d="m6 9 6 6 6-6"/>"#,
+            Icon::More => {
+                r#"<circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/>"#
+            }
             Icon::Clock => r#"<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>"#,
             Icon::Close => r#"<path d="M18 6 6 18"/><path d="m6 6 12 12"/>"#,
             Icon::Cloud => r#"<path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/>"#,

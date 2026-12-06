@@ -82,7 +82,10 @@ test('a backup with a workout in progress resumes it', async ({ page }) => {
   active.exercises[0].sets.push({ weight_kg: 100, reps: 0, rir: null, done: false });
   await importFile(page, file('b.json', JSON.stringify(data({ active }))));
   await page.getByRole('button', { name: 'Replace' }).click();
+  // Restored in the background: the bar and the Today tab lead back to it.
+  await expect(page.locator('.wk-mini')).toContainText('Lower A');
   await tab(page, 'Today');
+  await page.getByRole('button', { name: 'Resume workout' }).click();
   await expect(page.locator('h2.page')).toHaveText('Lower A');
   await expect(page.locator('.set.done')).toHaveCount(1);
   await expect(page.getByLabel('Weight in kg').nth(1)).toHaveValue('100');

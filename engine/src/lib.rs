@@ -4,6 +4,7 @@
 
 pub mod catalog;
 pub mod coach;
+pub mod cues;
 pub mod data;
 pub mod log;
 pub mod memory;

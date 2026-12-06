@@ -63,6 +63,8 @@ test.describe('long sessions (Chromium)', () => {
     // Logging sets and the rest timer: no growth at all once warmed up.
     const logStart = await churn(50, 'log');
     const logEnd = await churn(600, 'log');
+    // The tabs sit behind the workout, so switch with it minimised.
+    await page.getByRole('button', { name: 'Minimise workout' }).click();
     // Each tab rebuild leaves a little behind inside the framework (measured, about
     // 0.2-1 KB per switch); budget 1.5 KB so a real regression still fails.
     const tabStart = await churn(25, 'tabs');
@@ -70,6 +72,7 @@ test.describe('long sessions (Chromium)', () => {
     console.log(JSON.stringify({ logGrowthKB: (logEnd - logStart) / 1024, tabGrowthKB: (tabEnd - tabStart) / 1024 }));
     expect(logEnd - logStart, 'memory growth from 600 entries and ticks').toBe(0);
     expect(tabEnd - tabStart, 'memory growth from 400 tab switches').toBeLessThanOrEqual(400 * 1536);
+    await page.locator('.wk-mini').click();
     await expect(page.locator('h2.page')).toHaveText('Upper A');
   });
 });

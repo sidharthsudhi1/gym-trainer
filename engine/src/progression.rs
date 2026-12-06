@@ -43,8 +43,10 @@ pub fn increment_kg(exercise_id: &str) -> f32 {
     }
 }
 
-/// Completed sets for this exercise in the most recent workouts, newest first.
-fn recent_sets<'a>(history: &'a [WorkoutLog], exercise_id: &str) -> Vec<&'a [SetLog]> {
+/// Completed working sets for this exercise in the most recent workouts,
+/// newest first. Warm-ups and drop sets are left out: they are meant to be
+/// lighter, so they say nothing about the working weight.
+fn recent_sets(history: &[WorkoutLog], exercise_id: &str) -> Vec<Vec<SetLog>> {
     history
         .iter()
         .rev()
@@ -53,7 +55,13 @@ fn recent_sets<'a>(history: &'a [WorkoutLog], exercise_id: &str) -> Vec<&'a [Set
                 .iter()
                 .find(|e| e.planned.exercise_id == exercise_id)
         })
-        .map(|e| e.sets.as_slice())
+        .map(|e| {
+            e.sets
+                .iter()
+                .filter(|s| s.working())
+                .cloned()
+                .collect::<Vec<_>>()
+        })
         .filter(|sets| !sets.is_empty())
         .take(2)
         .collect()
@@ -149,7 +157,7 @@ impl Target {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::log::ExerciseLog;
+    use crate::log::{ExerciseLog, SetKind};
 
     fn planned(id: &str) -> PlannedExercise {
         PlannedExercise {
@@ -177,9 +185,13 @@ mod tests {
                         reps,
                         rir,
                         done: true,
+                        ..SetLog::default()
                     })
                     .collect(),
+                note: String::new(),
+                swapped_from: None,
             }],
+            readiness: None,
         }
     }
 
@@ -328,5 +340,22 @@ mod tests {
                 step: Step::AddReps
             }
         );
+    }
+
+    #[test]
+    fn warmups_and_drop_sets_do_not_steer_progression() {
+        let mut w = session(
+            "bench-press",
+            &[
+                (40.0, 10, None),
+                (60.0, 10, Some(2)),
+                (60.0, 10, Some(2)),
+                (45.0, 6, Some(0)),
+            ],
+        );
+        w.exercises[0].sets[0].kind = SetKind::Warmup;
+        w.exercises[0].sets[3].kind = SetKind::Drop;
+        let t = target(&[w]);
+        assert_eq!((t.weight_kg, t.step), (62.5, Step::AddWeight));
     }
 }

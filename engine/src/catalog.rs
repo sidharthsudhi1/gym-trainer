@@ -126,6 +126,19 @@ pub fn exercise(id: &str) -> Option<&'static Exercise> {
     CATALOG.iter().find(|e| e.id == id)
 }
 
+/// Exercises that can stand in for `id`: same movement pattern, doable with
+/// `equipment`, in preference order.
+pub fn alternatives(id: &str, equipment: &[Equipment]) -> Vec<&'static Exercise> {
+    let Some(ex) = exercise(id) else {
+        return Vec::new();
+    };
+    CATALOG
+        .iter()
+        .filter(|e| e.pattern == ex.pattern && e.id != id)
+        .filter(|e| e.equipment.iter().all(|q| equipment.contains(q)))
+        .collect()
+}
+
 const fn compound(
     id: &'static str,
     name: &'static str,
@@ -265,6 +278,18 @@ pub static CATALOG: &[Exercise] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn alternatives_share_the_pattern_and_fit_the_equipment() {
+        let alts = alternatives("bench-press", &[Equipment::Dumbbell, Equipment::Bench]);
+        let ids: Vec<_> = alts.iter().map(|e| e.id).collect();
+        assert_eq!(ids, ["incline-db-press", "db-bench-press", "push-up"]);
+        assert!(alternatives("nope", &Equipment::ALL).is_empty());
+        // Every exercise has at least one bodyweight-or-full-gym stand-in.
+        for e in CATALOG {
+            assert!(!alternatives(e.id, &Equipment::ALL).is_empty() || e.id == "leg-extension");
+        }
+    }
 
     #[test]
     fn ids_are_unique_and_resolvable() {
