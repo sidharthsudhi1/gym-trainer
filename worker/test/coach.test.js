@@ -65,7 +65,7 @@ test('a missing or wrong access code is refused before anything is spent', async
   assert.equal(calls.length, 0);
 });
 
-test('only POST /coach exists', async () => {
+test('only the known routes exist', async () => {
   assert.equal((await ask(good, { path: '/' })).status, 404);
   assert.equal((await ask(null, { method: 'GET' })).status, 404);
 });

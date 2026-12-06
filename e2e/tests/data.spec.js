@@ -47,7 +47,10 @@ test('import replaces everything and the same file can be picked twice', async (
     await page.getByRole('button', { name: 'Replace' }).click();
     await expect(page.getByText('Backup restored.')).toBeVisible();
   }
-  expect(await stored(page)).toEqual(backup);
+  // The import replaced the plan, so it is stamped as this phone's latest change.
+  const saved = await stored(page);
+  expect(saved).toEqual({ ...backup, updated_ms: expect.any(Number) });
+  expect(saved.updated_ms).toBeGreaterThan(0);
   await tab(page, 'Progress');
   await expect(page.locator('details', { hasText: 'Bench Press' })).toBeVisible();
 });

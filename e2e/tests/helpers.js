@@ -120,6 +120,8 @@ export const data = (extra = {}) => ({
   logs: [],
   active: null,
   last_backup_ms: null,
+  coach: { notes: [], chat: [] },
+  updated_ms: 0,
   ...extra,
 });
 

@@ -39,9 +39,9 @@ Unlike logging apps such as Hevy, the plan and the numbers come from a rules eng
 ## Capabilities and Constraints
 
 - Stack: Rust. `engine/` holds all training rules (tested natively); `app/` is a Leptos 0.8 CSR app compiled to WASM with Trunk; `worker/` is a Cloudflare Worker relaying coach requests to DeepInfra (DeepSeek V4 Flash).
-- Offline-first: data lives on the phone (localStorage), with JSON backup and import. No server besides the coach relay. Free to host (GitHub Pages under the `/gym-trainer/` subpath).
+- Offline-first: data lives on the phone (localStorage), with JSON backup and import. The coach Worker also keeps one encrypted backup in Workers KV, encrypted on the phone with a key made from the access code, and merged with the phone's data on each sync. No other server. Free to host (GitHub Pages under the `/gym-trainer/` subpath).
 - The rules engine owns weights, reps, sets and volume. The coach explains and proposes changes; it does not invent numbers.
-- Current features: plan generator, workout logging with rest timer, auto progression, records, progress (weekly volume per muscle, estimated max history), coach chat with workout review and weekly check-in, backup.
+- Current features: plan generator, workout logging with rest timer, auto progression, records, progress (weekly volume per muscle, estimated max history), coach chat with workout review and weekly check-in, coach memory (lasting notes and a saved chat archive), encrypted cloud backup, backup files.
 - Planned features (from the Hevy comparison): rest alerts that work on iPhone (wake lock, sound), exercise swaps, deleting sets, prefilled target reps, per-set previous values, warm-up sets and set types, notes, editing past workouts, form cues per exercise, bodyweight and measurements, readiness check, deloads and training blocks, focus muscles and injuries, coach-driven plan changes.
 - Test suite: Playwright in Chromium (Android) and WebKit (iPhone), covering accessibility (axe, WCAG 2.1 AA), reduced motion, small screens, offline use and long histories.
 
@@ -67,7 +67,7 @@ Name: "Gym Trainer".
 2. Every decision is explained and traceable to a rule or a source.
 3. The plan bends to real life: changing the week through the coach is a first-class flow.
 4. Glanceable in the gym: readable in two seconds, usable with one thumb.
-5. Private and offline by default: data stays on the phone.
+5. Private and phone-first: the phone holds the main copy and works offline; the cloud copy is encrypted before it leaves, so only the access code opens it.
 
 ## Accessibility & Inclusion
 

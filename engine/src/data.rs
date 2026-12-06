@@ -1,6 +1,7 @@
 //! Everything the app stores, plus JSON backup and restore.
 
 use crate::log::WorkoutLog;
+use crate::memory::CoachMemory;
 use crate::program::{Plan, Settings};
 use serde::{Deserialize, Serialize};
 
@@ -24,6 +25,13 @@ pub struct AppData {
     pub active: Option<WorkoutLog>,
     #[serde(default)]
     pub last_backup_ms: Option<i64>,
+    /// Coach notes and the chat archive.
+    #[serde(default)]
+    pub coach: CoachMemory,
+    /// When settings, plan, rotation or the workout in progress last changed.
+    /// Merging takes those from whichever copy changed last.
+    #[serde(default)]
+    pub updated_ms: i64,
 }
 
 impl Default for AppData {
@@ -36,6 +44,8 @@ impl Default for AppData {
             logs: Vec::new(),
             active: None,
             last_backup_ms: None,
+            coach: CoachMemory::default(),
+            updated_ms: 0,
         }
     }
 }
@@ -52,6 +62,19 @@ impl AppData {
             return Err(format!("Backup version {} is not supported.", data.version));
         }
         Ok(data)
+    }
+
+    /// The parts that merge by "changed last": when this text changes, the
+    /// app stamps `updated_ms`.
+    pub fn changed_last_key(&self) -> String {
+        serde_json::to_string(&(
+            &self.settings,
+            &self.plan,
+            self.next_session,
+            &self.active,
+            self.last_backup_ms,
+        ))
+        .expect("app data always serialises")
     }
 
     pub fn start_workout(&mut self, session_index: usize, now_ms: i64) {
@@ -144,6 +167,14 @@ mod tests {
         data.start_workout(0, 1_000);
         let restored = AppData::from_json(&data.to_json()).unwrap();
         assert_eq!(restored, data);
+    }
+
+    #[test]
+    fn backups_from_before_coach_memory_still_load() {
+        let old = r#"{"version":1,"settings":{"goal":"Hypertrophy","days":4,"session_minutes":60,"weekly_sets":10,"equipment":[]},"plan":null,"next_session":0,"logs":[],"active":null,"last_backup_ms":null}"#;
+        let data = AppData::from_json(old).unwrap();
+        assert!(data.coach.notes.is_empty() && data.coach.chat.is_empty());
+        assert_eq!(data.updated_ms, 0);
     }
 
     #[test]

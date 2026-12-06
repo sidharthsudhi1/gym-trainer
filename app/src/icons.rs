@@ -12,6 +12,7 @@ pub enum Icon {
     Check,
     Clock,
     Close,
+    Cloud,
     Download,
     Dumbbell,
     Flame,
@@ -36,6 +37,7 @@ impl Icon {
             Icon::Check => r#"<path d="M20 6 9 17l-5-5"/>"#,
             Icon::Clock => r#"<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>"#,
             Icon::Close => r#"<path d="M18 6 6 18"/><path d="m6 6 12 12"/>"#,
+            Icon::Cloud => r#"<path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/>"#,
             Icon::Download => {
                 r#"<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/><path d="M12 15V3"/>"#
             }

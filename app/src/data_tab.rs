@@ -1,9 +1,134 @@
-//! Data screen: export and import JSON backups.
+//! Settings: encrypted cloud backup, the coach's notes, backup files and
+//! storage status.
 
+use crate::coach::{Coach, configured, endpoint};
+use crate::coach_tab::CodeForm;
 use crate::icons::{Icon, Svg};
-use crate::{Persisted, fmt_date, now_ms, storage};
+use crate::sync::{Status, Sync};
+use crate::{Persisted, fmt_date, fmt_when, now_ms, storage};
 use engine::data::AppData;
 use leptos::prelude::*;
+
+#[component]
+fn CloudBackup() -> impl IntoView {
+    let state = expect_context::<RwSignal<AppData>>();
+    let coach = expect_context::<Coach>();
+    let sync = expect_context::<Sync>();
+    if !configured() || endpoint("/sync").is_none() {
+        return view! {
+            <section class="card">
+                <h2 class="card-title">
+                    <Svg icon=Icon::Cloud />
+                    "Cloud backup"
+                </h2>
+                <p class="muted">"Cloud backup needs the coach server, which isn't set up in this build."</p>
+            </section>
+        }
+        .into_any();
+    }
+    let status = move || match sync.status.get() {
+        Status::Waiting => "Not backed up yet.".to_string(),
+        Status::Working => "Backing up…".to_string(),
+        Status::Done(ms) => format!("Backed up {}.", fmt_when(ms)),
+        Status::Offline => {
+            "Offline. Your data is safe on this phone and backs up when you're online.".to_string()
+        }
+        Status::Failed(why) => why,
+    };
+    view! {
+        <section class="card">
+            <h2 class="card-title">
+                <Svg icon=Icon::Cloud />
+                "Cloud backup"
+            </h2>
+            <p>
+                "Everything backs up to your coach server, encrypted on this phone with your access code. On a new phone, enter the same code to restore it."
+            </p>
+            <Show when=move || coach.code.get().is_some()>
+                <p
+                    class="sync-status"
+                    class:bad=move || matches!(sync.status.get(), Status::Failed(_) | Status::Offline)
+                    role="status"
+                >
+                    {status}
+                </p>
+                <div class="row">
+                    <button
+                        disabled=move || sync.status.get() == Status::Working
+                        on:click=move |_| sync.run(state, coach)
+                    >
+                        "Back up now"
+                    </button>
+                </div>
+                <p class="muted fine">
+                    "Keep your access code in your password manager. Without it nobody can open this backup, not even you."
+                </p>
+            </Show>
+        </section>
+        <Show when=move || coach.code.get().is_none()>
+            <CodeForm />
+        </Show>
+    }
+    .into_any()
+}
+
+#[component]
+fn CoachNotes() -> impl IntoView {
+    let state = expect_context::<RwSignal<AppData>>();
+    let notes = Memo::new(move |_| {
+        state.with(|d| {
+            d.coach
+                .live_notes()
+                .map(|n| (n.id.clone(), n.text.clone(), n.updated_ms))
+                .collect::<Vec<_>>()
+        })
+    });
+    let list = move || {
+        let notes = notes.get();
+        if notes.is_empty() {
+            return view! {
+                <p class="muted">
+                    "No notes yet. As you chat, the coach saves lasting facts here, like an injury, a schedule limit or a preference."
+                </p>
+            }
+            .into_any();
+        }
+        let items = notes
+            .into_iter()
+            .map(|(id, text, ms)| {
+                let label = format!("Forget: {text}");
+                view! {
+                    <li>
+                        <span class="note-text">
+                            {text}
+                            <small>{fmt_date(ms)}</small>
+                        </span>
+                        <button
+                            class="small"
+                            aria-label=label
+                            on:click=move |_| state.update(|d| d.coach.forget_note(&id, now_ms()))
+                        >
+                            "Forget"
+                        </button>
+                    </li>
+                }
+            })
+            .collect_view();
+        view! { <ul class="notes">{items}</ul> }.into_any()
+    };
+    view! {
+        <section class="card">
+            <h2 class="card-title">
+                <Svg icon=Icon::Message />
+                "Coach notes"
+            </h2>
+            <p class="muted">
+                "The coach reads these before every answer. Forget anything that's wrong or out of date."
+            </p>
+            {list}
+        </section>
+    }
+}
 
 /// Backups older than this get an amber reminder.
 const STALE_MS: i64 = 14 * 24 * 60 * 60 * 1000;
@@ -23,7 +148,10 @@ pub fn DataTab() -> impl IntoView {
         Err(_) => message.set("Export failed.".into()),
     };
     let replace = move |_| {
-        if let Some(data) = pending.get_untracked() {
+        if let Some(mut data) = pending.get_untracked() {
+            // Restoring is this phone's latest change, so its settings and
+            // plan win over the cloud copy's.
+            data.updated_ms = now_ms();
             state.set(data);
             message.set("Backup restored.".into());
         }
@@ -31,13 +159,15 @@ pub fn DataTab() -> impl IntoView {
     };
 
     view! {
+        <CloudBackup />
+        <CoachNotes />
         <section class="card">
             <h2 class="card-title">
                 <Svg icon=Icon::Download />
-                "Backup"
+                "Backup file"
             </h2>
             <p>
-                "Your data lives only on this phone. Phones can clear website data, so export a backup every week or two."
+                "A copy you keep yourself, for example in iCloud Drive. Worth having even with cloud backup, since phones can clear website data."
             </p>
             <p
                 class="backup-status"

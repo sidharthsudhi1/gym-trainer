@@ -19,3 +19,11 @@ namespace_id = "5001"
   [ratelimits.simple]
   limit = 10
   period = 60
+
+# Encrypted cloud backup (/sync). Create the namespace once with
+#   npx wrangler kv namespace create BACKUPS
+# then uncomment this block and paste the id it prints. Until then the app
+# says cloud backup is not set up, and everything else keeps working.
+# [[kv_namespaces]]
+# binding = "BACKUPS"
+# id = "<namespace id>"

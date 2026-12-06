@@ -96,6 +96,13 @@ pub fn context(d: &AppData, now_ms: i64, date: &dyn Fn(i64) -> String) -> String
             equipment.join(", ")
         }
     );
+    let mut notes = d.coach.live_notes().peekable();
+    if notes.peek().is_some() {
+        out.push_str("\n## Coach notes from earlier chats (lasting facts, date last updated)\n");
+        for n in notes {
+            let _ = writeln!(out, "- {} ({})", n.text, date(n.updated_ms));
+        }
+    }
     let _ = writeln!(out, "\n## Rules the app follows\n{RULES}");
 
     match &d.plan {
@@ -282,6 +289,30 @@ mod tests {
         };
         let text = context(&d, 5 * DAY_MS, &date);
         assert!(text.contains("## Workout in progress\nday 5, Upper A:\n- Bench Press: 70 kg x 6"));
+    }
+
+    #[test]
+    fn coach_notes_are_listed_and_forgotten_ones_left_out() {
+        let mut d = AppData::default();
+        d.coach.apply_notes(
+            &[
+                "Left knee sore on deep squats".into(),
+                "Trains before work".into(),
+            ],
+            3 * DAY_MS,
+            &mut {
+                let mut n = 0;
+                move || {
+                    n += 1;
+                    n.to_string()
+                }
+            },
+        );
+        d.coach.forget_note("2", 4 * DAY_MS);
+        let text = context(&d, 5 * DAY_MS, &date);
+        assert!(text.contains("## Coach notes from earlier chats (lasting facts, date last updated)\n- Left knee sore on deep squats (day 3)\n"));
+        assert!(!text.contains("Trains before work"));
+        assert!(!context(&AppData::default(), 0, &date).contains("Coach notes"));
     }
 
     #[test]

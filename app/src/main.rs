@@ -10,6 +10,7 @@ mod plan_tab;
 mod progress_tab;
 mod sheet;
 mod storage;
+mod sync;
 mod workout_tab;
 
 use icons::{Icon, Svg};
@@ -40,6 +41,17 @@ pub fn fmt_date(ms: i64) -> String {
         MONTHS[d.get_month() as usize],
         d.get_full_year()
     )
+}
+
+/// "today at 14:05", or the date for an earlier day.
+pub fn fmt_when(ms: i64) -> String {
+    let d = js_sys::Date::new(&JsValue::from_f64(ms as f64));
+    let now = js_sys::Date::new_0();
+    if d.to_date_string() == now.to_date_string() {
+        format!("today at {:02}:{:02}", d.get_hours(), d.get_minutes())
+    } else {
+        fmt_date(ms)
+    }
 }
 
 /// Monday-to-Sunday week number in the phone's local time. Only differences
@@ -97,12 +109,26 @@ fn App() -> impl IntoView {
     let state = RwSignal::new(storage::load());
     provide_context(state);
     // Save after every change, including each logged set.
-    Effect::new(move |_| state.with(storage::save));
+    let sync = sync::Sync::new(state.with_untracked(|d| d.changed_last_key()));
+    provide_context(sync);
+    // Save after every change, including each logged set. A change to settings,
+    // plan, rotation or the workout in progress is stamped with the time, so
+    // merging with the cloud copy knows which side changed last.
+    Effect::new(move |_| {
+        let key = state.with(|d| d.changed_last_key());
+        if sync.known_key.with_value(|k| *k != key) {
+            sync.known_key.set_value(key);
+            state.update_untracked(|d| d.updated_ms = now_ms());
+        }
+        state.with(storage::save);
+    });
     // Another open copy of the app (say a browser tab next to the installed app)
     // saved newer data. Take it, so this copy can't overwrite it with stale state.
     window_event_listener(leptos::ev::storage, move |ev| {
         if ev.key().as_deref() == Some(storage::KEY) {
-            state.set(storage::load());
+            let fresh = storage::load();
+            sync.known_key.set_value(fresh.changed_last_key());
+            state.set(fresh);
         }
     });
 
@@ -154,7 +180,26 @@ fn App() -> impl IntoView {
     });
     let tab = RwSignal::new(first_tab);
     provide_context(tab);
-    provide_context(coach::Coach::new());
+    let coach = coach::Coach::new();
+    provide_context(coach);
+    // Cloud backup: pull and merge at start and whenever a code is saved, back
+    // up shortly after changes, and right away when the app goes to the background.
+    Effect::new(move |_| {
+        if coach.code.get().is_some() {
+            sync.run(state, coach);
+        }
+    });
+    Effect::new(move |prev: Option<()>| {
+        state.track();
+        if prev.is_some() {
+            sync.schedule(state, coach);
+        }
+    });
+    window_event_listener(leptos::ev::visibilitychange, move |_| {
+        if document().hidden() {
+            sync.flush(state, coach);
+        }
+    });
     let tabs = [
         (Tab::Today, "Today", Icon::Dumbbell),
         (Tab::Program, "Program", Icon::Calendar),

@@ -1,9 +1,13 @@
 //! Coach screen: chat with the AI coach, plus one-tap workout review and
 //! weekly check-in. Replies are shown as plain text, never as HTML.
 
-use crate::coach::{Coach, Mode, Role, configured};
+use crate::coach::{Coach, Mode, configured};
 use crate::icons::{Icon, Svg};
 use engine::data::AppData;
+use engine::memory::Speaker;
+
+/// Messages shown; older ones stay in the archive and the backup.
+const SHOWN: usize = 60;
 use leptos::{html::Textarea, prelude::*};
 
 /// Coach text as paragraphs and bullet lists. Stray markdown bold is dropped.
@@ -34,8 +38,9 @@ fn formatted(text: &str) -> impl IntoView + use<> {
     blocks
 }
 
+/// Asks for the access code. Shared by the Coach tab and Settings.
 #[component]
-fn CodeForm() -> impl IntoView {
+pub fn CodeForm() -> impl IntoView {
     let coach = expect_context::<Coach>();
     let input = NodeRef::<leptos::html::Input>::new();
     view! {
@@ -44,7 +49,9 @@ fn CodeForm() -> impl IntoView {
                 <Svg icon=Icon::Shield />
                 "Coach access"
             </h2>
-            <p>"Enter the access code you set on your coach server. It stays on this phone and is never part of a backup."</p>
+            <p>
+                "Enter the access code you set on your coach server. It unlocks the coach and your encrypted cloud backup. It stays on this phone and is never part of a backup."
+            </p>
             <form
                 class="code-form"
                 on:submit=move |ev| {
@@ -94,24 +101,38 @@ pub fn CoachTab() -> impl IntoView {
             }
         }
     };
+    // The saved chat, re-read only when it changes (not on every logged set).
+    let saved = Memo::new(move |_| {
+        state.with(|d| {
+            let chat = &d.coach.chat;
+            chat[chat.len().saturating_sub(SHOWN)..].to_vec()
+        })
+    });
     let chat = move || {
-        coach
-            .messages
-            .get()
-            .into_iter()
-            .map(|m| match m.role {
-                Role::User => view! { <div class="bubble user">{m.text}</div> }.into_any(),
-                Role::Coach if m.text.is_empty() => {
-                    view! { <div class="bubble coach thinking">"Thinking…"</div> }.into_any()
-                }
-                Role::Coach => {
+        let errors = coach.errors.get();
+        let mut out: Vec<AnyView> = Vec::new();
+        for m in saved.get() {
+            out.push(match m.from {
+                Speaker::Athlete => view! { <div class="bubble user">{m.text}</div> }.into_any(),
+                Speaker::Coach => {
                     view! { <div class="bubble coach">{formatted(&m.text)}</div> }.into_any()
                 }
-                Role::Error => {
-                    view! { <div class="bubble error" role="alert">{m.text}</div> }.into_any()
-                }
-            })
-            .collect_view()
+            });
+            for (_, text) in errors.iter().filter(|(id, _)| *id == m.id) {
+                out.push(
+                    view! { <div class="bubble error" role="alert">{text.clone()}</div> }
+                        .into_any(),
+                );
+            }
+        }
+        out.push(match coach.pending.get() {
+            Some(t) if t.is_empty() => {
+                view! { <div class="bubble coach thinking">"Thinking…"</div> }.into_any()
+            }
+            Some(t) => view! { <div class="bubble coach">{formatted(&t)}</div> }.into_any(),
+            None => ().into_any(),
+        });
+        out
     };
 
     view! {
@@ -123,7 +144,9 @@ pub fn CoachTab() -> impl IntoView {
                     </span>
                     <div>
                         <h2>"Coach"</h2>
-                        <p class="muted">"Sees your plan, targets and recent workouts, and sticks to the app's rules."</p>
+                        <p class="muted">
+                            "Sees your plan, targets and recent workouts, remembers your notes and past chats, and sticks to the app's rules."
+                        </p>
                     </div>
                 </div>
                 <div class="row">
