@@ -58,7 +58,7 @@ test.describe('offline and updates', () => {
     await waitForOfflineReady(page);
     await context.setOffline(true);
     await page.reload();
-    await expect(page.locator('nav.tabs button')).toHaveCount(4);
+    await expect(page.locator('nav.tabs button')).toHaveCount(5);
     await makePlan(page);
     await tab(page, 'Workout');
     await expect(page.locator('section.card.next')).toBeVisible();

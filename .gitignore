@@ -5,6 +5,10 @@
 /e2e/.update-site-*
 /e2e/test-results
 /e2e/playwright-report
+/worker/node_modules
+/worker/.wrangler
+# Local Worker secrets for `wrangler dev`
+.dev.vars
 # macOS, and local notes: README.md is the only published markdown
 .DS_Store
 CLAUDE.md

@@ -42,8 +42,12 @@ jobs:
         run: cargo test -p engine --release
 
       # A project site lives under /<repo>/, so links and the service worker scope need that prefix.
+      # COACH_URL is a repository variable holding the coach Worker's address.
+      # Left unset, the app builds with the coach switched off.
       - name: Build the site
         working-directory: app
+        env:
+          COACH_URL: ${{ vars.COACH_URL }}
         run: trunk build --release --public-url "/${{ github.event.repository.name }}/"
 
       - uses: actions/upload-pages-artifact@v5

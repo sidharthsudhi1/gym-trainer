@@ -1,0 +1,301 @@
+//! What the AI coach gets to see: the athlete's settings, the rules, the plan
+//! with this session's targets, the last 7 days and recent workouts, as plain
+//! text. Built here so it is tested natively and stays in step with the rules.
+
+use crate::catalog::{Muscle, exercise};
+use crate::data::AppData;
+use crate::log::{WorkoutLog, exercise_history, fmt_kg, logged_exercise_ids};
+use crate::program::{Goal, PlannedExercise, fmt_rest};
+use crate::progression::next_target;
+use crate::volume::{fmt_sets, logged_volume, sets};
+use std::fmt::Write;
+
+const DAY_MS: i64 = 24 * 60 * 60 * 1000;
+/// Workouts described set by set; older ones still count in the trends.
+const RECENT: usize = 5;
+/// Keeps the request well inside the proxy's limit.
+pub const MAX_CHARS: usize = 20_000;
+
+/// The evidence rules the app follows, as the coach should state them.
+pub const RULES: &str = "\
+- Train every muscle at least twice a week (ACSM 2026).
+- 10 to 20 hard sets per muscle per week; gains flatten past roughly 12 to 20 (Pelland et al.).
+- End sets 0 to 3 reps short of failure; failure is not required (Refalo 2023).
+- Strength goal: heavy main lifts, 3 sets of 3 to 6 reps, 3 minutes rest (ACSM 2026).
+- Rest at least 90 seconds between sets (Singer 2024).
+- Weekly volume counts a set fully for its main muscle and half for each helper muscle.
+- Progression: one more rep each session inside the rep range; once every set reaches the top \
+with reps in reserve, add the smallest load step (2.5 kg, or the next dumbbell); about 10% lighter \
+after missing the bottom of the range twice in a row (ACSM 2009, Graham and Cleather 2021).";
+
+fn dose(pe: &PlannedExercise) -> String {
+    format!(
+        "{} sets of {} to {} reps, {} to {} in reserve, rest {}",
+        pe.sets,
+        pe.rep_min,
+        pe.rep_max,
+        pe.rir_min,
+        pe.rir_max,
+        fmt_rest(pe.rest_s)
+    )
+}
+
+fn name(id: &str) -> &'static str {
+    exercise(id).map_or("Unknown exercise", |e| e.name)
+}
+
+fn workout_lines(out: &mut String, w: &WorkoutLog, date: &dyn Fn(i64) -> String) {
+    let _ = writeln!(out, "{}, {}:", date(w.started_ms), w.session_name);
+    for e in &w.exercises {
+        let sets = e
+            .sets
+            .iter()
+            .filter(|s| s.done)
+            .map(|s| {
+                let lift = if s.weight_kg > 0.0 {
+                    format!("{} kg x {}", fmt_kg(s.weight_kg), s.reps)
+                } else {
+                    format!("{} reps", s.reps)
+                };
+                match s.rir {
+                    Some(r) => format!("{lift} ({r} in reserve)"),
+                    None => lift,
+                }
+            })
+            .collect::<Vec<_>>();
+        if !sets.is_empty() {
+            let _ = writeln!(
+                out,
+                "- {}: {}",
+                name(&e.planned.exercise_id),
+                sets.join(", ")
+            );
+        }
+    }
+}
+
+/// The athlete's data for the coach. `date` formats a timestamp in local time.
+pub fn context(d: &AppData, now_ms: i64, date: &dyn Fn(i64) -> String) -> String {
+    let mut out = String::new();
+    let s = &d.settings;
+    let goal = match s.goal {
+        Goal::Hypertrophy => "build muscle",
+        Goal::Strength => "get stronger",
+    };
+    let equipment = s.equipment.iter().map(|e| e.name()).collect::<Vec<_>>();
+    let _ = writeln!(out, "Today: {}", date(now_ms));
+    let _ = writeln!(
+        out,
+        "Settings: goal {goal}; {} days a week; {} minute sessions; target {} hard sets per muscle a week; equipment: {}.",
+        s.days,
+        s.session_minutes,
+        s.weekly_sets,
+        if equipment.is_empty() {
+            "bodyweight only".to_string()
+        } else {
+            equipment.join(", ")
+        }
+    );
+    let _ = writeln!(out, "\n## Rules the app follows\n{RULES}");
+
+    match &d.plan {
+        None => out.push_str("\n## Plan\nNo plan made yet.\n"),
+        Some(plan) => {
+            out.push_str("\n## Plan (next target for each exercise in brackets)\n");
+            for (i, session) in plan.sessions.iter().enumerate() {
+                let next = if i == d.next_session {
+                    " (next up)"
+                } else {
+                    ""
+                };
+                let _ = writeln!(out, "{}{next}:", session.name);
+                for pe in &session.exercises {
+                    let target = next_target(pe, &d.logs).describe(pe);
+                    let _ = writeln!(out, "- {}: {} [{target}]", name(&pe.exercise_id), dose(pe));
+                }
+            }
+            for w in &plan.warnings {
+                let _ = writeln!(out, "Plan warning: {w}");
+            }
+        }
+    }
+
+    let since = now_ms - 7 * DAY_MS;
+    let week: Vec<&WorkoutLog> = d.logs.iter().filter(|w| w.started_ms >= since).collect();
+    let volume = logged_volume(&d.logs, since);
+    let _ = writeln!(
+        out,
+        "\n## Last 7 days\n{} workouts. Hard sets and sessions per muscle (target {} sets, 2 sessions):",
+        week.len(),
+        s.weekly_sets
+    );
+    for m in Muscle::ALL {
+        // A session counts for a muscle when it got at least one full set.
+        let sessions = week
+            .iter()
+            .filter(|w| sets(&logged_volume(std::slice::from_ref(*w), 0), m) >= 1.0)
+            .count();
+        let _ = writeln!(
+            out,
+            "- {}: {} sets, {sessions} sessions",
+            m.name(),
+            fmt_sets(sets(&volume, m))
+        );
+    }
+
+    let _ = writeln!(
+        out,
+        "\n## Recent workouts, newest first ({} logged in total)",
+        d.logs.len()
+    );
+    if d.logs.is_empty() {
+        out.push_str("No workouts logged yet.\n");
+    }
+    for w in d.logs.iter().rev().take(RECENT) {
+        workout_lines(&mut out, w, date);
+    }
+
+    let trends = logged_exercise_ids(&d.logs)
+        .into_iter()
+        .filter_map(|id| {
+            let history = exercise_history(&d.logs, &id);
+            let maxes: Vec<f32> = history
+                .iter()
+                .map(|h| h.e1rm)
+                .filter(|v| *v > 0.0)
+                .collect();
+            let (first, last) = (maxes.first()?, maxes.last()?);
+            Some(format!(
+                "- {}: {} kg to {} kg over {} workouts",
+                name(&id),
+                fmt_kg(first.round()),
+                fmt_kg(last.round()),
+                maxes.len()
+            ))
+        })
+        .collect::<Vec<_>>();
+    if !trends.is_empty() {
+        let _ = writeln!(
+            out,
+            "\n## Estimated max, first to latest\n{}",
+            trends.join("\n")
+        );
+    }
+
+    if let Some(active) = &d.active {
+        out.push_str("\n## Workout in progress\n");
+        workout_lines(&mut out, active, date);
+    }
+
+    if out.len() > MAX_CHARS {
+        let mut cut = MAX_CHARS;
+        while !out.is_char_boundary(cut) {
+            cut -= 1;
+        }
+        out.truncate(cut);
+        out.push_str("\n[cut for length]");
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::log::{ExerciseLog, SetLog};
+    use crate::program::{Settings, generate};
+
+    fn date(ms: i64) -> String {
+        format!("day {}", ms / DAY_MS)
+    }
+
+    fn bench(started_ms: i64, kg: f32, reps: u8) -> WorkoutLog {
+        WorkoutLog {
+            started_ms,
+            session_index: 0,
+            session_name: "Upper A".into(),
+            exercises: vec![ExerciseLog {
+                planned: PlannedExercise {
+                    exercise_id: "bench-press".into(),
+                    sets: 3,
+                    rep_min: 6,
+                    rep_max: 10,
+                    rir_min: 1,
+                    rir_max: 3,
+                    rest_s: 120,
+                },
+                sets: vec![
+                    SetLog {
+                        weight_kg: kg,
+                        reps,
+                        rir: Some(2),
+                        done: true,
+                    };
+                    2
+                ],
+            }],
+        }
+    }
+
+    #[test]
+    fn empty_data_says_so() {
+        let text = context(&AppData::default(), 10 * DAY_MS, &date);
+        assert!(text.starts_with("Today: day 10\n"));
+        assert!(
+            text.contains(
+                "goal build muscle; 4 days a week; 60 minute sessions; target 10 hard sets"
+            )
+        );
+        assert!(text.contains("No plan made yet."));
+        assert!(text.contains("No workouts logged yet."));
+        assert!(text.contains(RULES));
+    }
+
+    #[test]
+    fn plan_targets_week_and_history_are_all_there() {
+        let mut d = AppData {
+            plan: Some(generate(&Settings::default())),
+            ..AppData::default()
+        };
+        let now = 100 * DAY_MS;
+        d.logs = vec![
+            bench(now - 20 * DAY_MS, 60.0, 8),
+            bench(now - 2 * DAY_MS, 62.5, 8),
+        ];
+        let text = context(&d, now, &date);
+        assert!(text.contains("Upper A (next up):"));
+        assert!(text.contains("- Bench Press: 3 sets of 6 to 10 reps, 1 to 3 in reserve, rest 2:00 [Target: 62.5 kg × 9, one more rep than last time.]"));
+        assert!(text.contains("1 workouts. Hard sets and sessions per muscle"));
+        assert!(text.contains("- Chest: 2 sets, 1 sessions"));
+        assert!(text.contains("- Triceps: 1 sets, 1 sessions"));
+        assert!(text.contains("- Back: 0 sets, 0 sessions"));
+        assert!(text.contains("day 98, Upper A:\n- Bench Press: 62.5 kg x 8 (2 in reserve), 62.5 kg x 8 (2 in reserve)"));
+        assert!(text.contains("- Bench Press: 80 kg to 83 kg over 2 workouts"));
+        // Newest first.
+        assert!(text.find("day 98").unwrap() < text.find("day 80").unwrap());
+    }
+
+    #[test]
+    fn a_workout_in_progress_is_included() {
+        let d = AppData {
+            active: Some(bench(5 * DAY_MS, 70.0, 6)),
+            ..AppData::default()
+        };
+        let text = context(&d, 5 * DAY_MS, &date);
+        assert!(text.contains("## Workout in progress\nday 5, Upper A:\n- Bench Press: 70 kg x 6"));
+    }
+
+    #[test]
+    fn years_of_history_stay_within_the_limit() {
+        let d = AppData {
+            plan: Some(generate(&Settings::default())),
+            logs: (0..500)
+                .map(|i| bench(i * DAY_MS, 40.0 + i as f32 * 0.1, 8))
+                .collect(),
+            ..AppData::default()
+        };
+        let text = context(&d, 500 * DAY_MS, &date);
+        assert!(text.len() <= MAX_CHARS + 20);
+        // Only the latest workouts are spelled out.
+        assert_eq!(text.matches(", Upper A:").count(), RECENT);
+    }
+}

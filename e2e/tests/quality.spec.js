@@ -89,7 +89,7 @@ test('no sideways scrolling or clipped entries from 320 px to desktop', async ({
   await page.getByLabel('Weight in kg').first().fill('102.5');
   for (const width of [320, 360, 390, 768, 1280]) {
     await page.setViewportSize({ width, height: 800 });
-    for (const name of ['Plan', 'Workout', 'Progress', 'Data']) {
+    for (const name of ['Plan', 'Workout', 'Progress', 'Coach', 'Data']) {
       await tab(page, name);
       const overflow = await page.evaluate(
         () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
@@ -132,7 +132,7 @@ test.describe('performance (Chromium, phone-speed CPU)', () => {
 
     const t0 = Date.now();
     await page.reload();
-    await expect(page.locator('nav.tabs button')).toHaveCount(4);
+    await expect(page.locator('nav.tabs button')).toHaveCount(5);
     const loadMs = Date.now() - t0;
 
     await startSession(page, 'Upper A');

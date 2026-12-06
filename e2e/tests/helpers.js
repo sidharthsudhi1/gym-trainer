@@ -21,7 +21,7 @@ export const EQUIPMENT = ['Barbell', 'Dumbbells', 'Cable station', 'Machines', '
 
 export async function open(page, path = '/') {
   await page.goto(path);
-  await expect(page.locator('nav.tabs button')).toHaveCount(4);
+  await expect(page.locator('nav.tabs button')).toHaveCount(5);
 }
 
 export const tab = (page, name) => page.locator('nav.tabs button', { hasText: name }).click();
@@ -52,7 +52,7 @@ export const stored = (page) => page.evaluate(() => JSON.parse(localStorage.getI
 export async function seed(page, data) {
   await page.evaluate((json) => localStorage.setItem('gym-trainer', json), JSON.stringify(data));
   await page.reload();
-  await expect(page.locator('nav.tabs button')).toHaveCount(4);
+  await expect(page.locator('nav.tabs button')).toHaveCount(5);
 }
 
 /** Starts the session card whose heading starts with `name`. */

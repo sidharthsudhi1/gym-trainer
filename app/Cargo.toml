@@ -9,6 +9,7 @@ engine = { path = "../engine" }
 leptos = { version = "0.8.23", features = ["csr"] }
 console_error_panic_hook = "0.1.7"
 js-sys = "0.3.107"
+serde_json = "1.0.154"
 wasm-bindgen = "0.2.130"
 wasm-bindgen-futures = "0.4.80"
 web-sys = { version = "0.3.107", features = [
@@ -16,11 +17,20 @@ web-sys = { version = "0.3.107", features = [
     "BlobPropertyBag",
     "File",
     "FileList",
+    "Headers",
     "HtmlAnchorElement",
     "HtmlInputElement",
+    "HtmlTextAreaElement",
     "MediaQueryList",
     "Navigator",
+    "ReadableStream",
+    "ReadableStreamDefaultReader",
+    "Request",
+    "RequestInit",
+    "Response",
     "Storage",
     "StorageManager",
+    "TextDecodeOptions",
+    "TextDecoder",
     "Url",
 ] }

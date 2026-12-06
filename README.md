@@ -22,6 +22,7 @@ Weekly volume uses the fractional method: a set counts fully for its main muscle
 ```
 engine/   Pure Rust: exercise catalogue, plan generator, volume, workout log, backup format
 app/      Leptos UI compiled to WebAssembly with Trunk, plus manifest, service worker, icons
+worker/   Cloudflare Worker that relays coach questions to DeepInfra
 ```
 
 All training logic lives in `engine`, so it is tested natively with `cargo test` and no browser.
@@ -52,6 +53,7 @@ To try it on your phone over the same Wi-Fi, run `trunk serve --address 0.0.0.0`
 cargo test -p engine          # rules: unit tests, every settings combination, edge cases
 cd e2e && npm install && npx playwright install chromium webkit
 npm run build && npm test     # app in Android Chrome and iPhone Safari engines
+cd worker && npm test         # coach proxy: origin, access code, limits, forwarding
 ```
 
 The browser suite covers planning, logging, the rest timer, workout summaries and records, progress, backup and import, offline use, updates, a subpath deploy, accessibility (axe, WCAG 2.1 AA), reduced motion, small screens, two open copies, memory and two years of history on a slowed CPU.
@@ -61,6 +63,20 @@ The browser suite covers planning, logging, the rest timer, workout summaries an
 `app/dist` is a plain static site, so any free static host works (Cloudflare Pages, GitHub Pages, Netlify). They all serve HTTPS, which the service worker needs. If the site lives under a subpath, such as a GitHub Pages project site, build with `trunk build --release --public-url /<repo-name>/`.
 
 This repo deploys itself to GitHub Pages. On every push to `main`, [`.github/workflows/pages.yml`](.github/workflows/pages.yml) runs the rules tests, builds with `--public-url /gym-trainer/` and publishes `app/dist`. Pull requests run the same build without publishing.
+
+## AI coach
+
+The Coach tab answers questions about your training, reviews a finished workout and runs a weekly check-in. It sees your settings, plan, this session's targets and your recent workouts, and is told to stay within the rules above. The weights and reps themselves still come from the rules engine, not the model.
+
+Answers come from an open model (DeepSeek V4 Flash) on [DeepInfra](https://deepinfra.com), through a small Cloudflare Worker in `worker/`. The Worker keeps the API key off the phone, accepts only this site and your access code, allows 10 requests a minute per address, and caps each answer at 700 tokens. DeepInfra [says](https://docs.deepinfra.com/account/data-privacy) inference inputs are not stored. Hosting stays free; each answer costs well under a tenth of a cent in DeepInfra fees.
+
+To run your own coach:
+
+1. `cd worker && npm install && npx wrangler login`
+2. `npx wrangler deploy` and note the `workers.dev` address it prints.
+3. `npx wrangler secret put DEEPINFRA_API_KEY`, then `npx wrangler secret put COACH_CODE` with a long phrase of your choice.
+4. `gh variable set COACH_URL --body https://<your-worker>.workers.dev/coach`, then run the Pages workflow again.
+5. On your phone, open the Coach tab and enter the same access code. It stays on the phone and is never part of a backup.
 
 ## Install on a phone
 

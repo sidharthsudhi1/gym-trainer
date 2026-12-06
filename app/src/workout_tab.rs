@@ -1,6 +1,7 @@
 //! Workout screen: pick a session, log sets, start the rest timer, and see a
 //! summary when the workout is done.
 
+use crate::coach::{Coach, Mode, configured};
 use crate::fx::{Confetti, Ticker, fmt_int};
 use crate::icons::{Icon, Svg};
 use crate::{RestTimer, Tab, local_week, now_ms, scroll_to_top};
@@ -65,6 +66,15 @@ pub fn WorkoutTab() -> impl IntoView {
     }
 }
 
+/// Sends a request to the coach and opens the Coach tab to show the answer.
+/// Without an access code yet, the Coach tab asks for one first.
+pub fn ask_coach(mode: Mode, text: &str) {
+    let state = expect_context::<RwSignal<AppData>>();
+    expect_context::<Coach>().ask(mode, text, state);
+    expect_context::<RwSignal<Tab>>().set(Tab::Coach);
+    scroll_to_top();
+}
+
 #[component]
 fn SummaryCard(summary: Summary) -> impl IntoView {
     let slot = expect_context::<RwSignal<Option<Summary>>>();
@@ -120,6 +130,15 @@ fn SummaryCard(summary: Summary) -> impl IntoView {
             </div>
             <div class="tiles">{tiles}</div>
             {records}
+            {configured()
+                .then(|| {
+                    view! {
+                        <button class="wide" on:click=move |_| ask_coach(Mode::Review, "Review my last workout.")>
+                            <Svg icon=Icon::Message />
+                            "Ask the coach for a review"
+                        </button>
+                    }
+                })}
             <button class="wide" on:click=move |_| slot.set(None)>
                 "Done"
             </button>

@@ -4,7 +4,7 @@
   "license": "MIT",
   "type": "module",
   "scripts": {
-    "build": "cd ../app && trunk build --release && trunk build --release --public-url /gym-trainer/ --dist ../e2e/.subpath/gym-trainer",
+    "build": "cd ../app && export COACH_URL=${COACH_URL:-/coach} && trunk build --release && trunk build --release --public-url /gym-trainer/ --dist ../e2e/.subpath/gym-trainer",
     "test": "playwright test"
   },
   "devDependencies": {
