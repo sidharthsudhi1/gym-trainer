@@ -1,8 +1,10 @@
 //! Progress screen: headline stats, workouts per week, last 7 days of sets per
 //! muscle, and history per exercise.
 
+use crate::coach::{Mode, configured};
 use crate::fx::Ticker;
 use crate::icons::{Icon, Svg};
+use crate::workout_tab::ask_coach;
 use crate::{fmt_date, local_week, now_ms};
 use engine::catalog::{Muscle, exercise};
 use engine::data::AppData;
@@ -209,6 +211,18 @@ pub fn ProgressTab() -> impl IntoView {
                         {stat(Icon::Dumbbell, "Workouts", d.logs.len() as i64, None)}
                         {stat(Icon::Layers, "Kg, last 7 days", kg_week.round() as i64, None)}
                     </section>
+                    {configured()
+                        .then(|| {
+                            view! {
+                                <button
+                                    class="wide checkin"
+                                    on:click=move |_| ask_coach(Mode::Checkin, "Give me my weekly check-in.")
+                                >
+                                    <Svg icon=Icon::Message />
+                                    "Weekly check-in with the coach"
+                                </button>
+                            }
+                        })}
                     <section class="card">
                         <h2>"Workouts per week"</h2>
                         <div class="weeks" role="img" aria-label=label>

@@ -1189,6 +1189,142 @@ ul.hist li span:last-child {
   color: var(--warn-text);
 }
 
+/* Coach */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+.coach-title {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+
+.coach-title h2 {
+  margin: 0;
+}
+
+.coach-title p {
+  margin: 2px 0 0;
+}
+
+.coach-ico {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+
+.chat {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 12px 0;
+}
+
+.bubble {
+  max-width: 88%;
+  padding: 10px 14px;
+  border-radius: 16px;
+  font-size: 15px;
+  overflow-wrap: anywhere;
+}
+
+.bubble.user {
+  align-self: flex-end;
+  border-bottom-right-radius: 4px;
+  background: var(--accent);
+  color: var(--accent-text);
+}
+
+.bubble.coach {
+  align-self: flex-start;
+  border: 1px solid var(--line);
+  border-bottom-left-radius: 4px;
+  background: var(--card);
+  box-shadow: var(--shadow);
+}
+
+.bubble.coach p {
+  margin: 0 0 6px;
+}
+
+.bubble.coach p:last-child,
+.bubble.coach ul:last-child {
+  margin-bottom: 0;
+}
+
+.bubble.coach ul {
+  margin: 0 0 6px;
+  padding-left: 18px;
+}
+
+.bubble.thinking {
+  color: var(--muted);
+}
+
+.bubble.error {
+  align-self: stretch;
+  max-width: none;
+  background: var(--warn-bg);
+  color: var(--warn-text);
+}
+
+form.ask {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+form.ask textarea {
+  flex: 1;
+  min-width: 0;
+  min-height: 48px;
+  resize: vertical;
+  font: inherit;
+  font-size: 16px;
+  color: var(--text);
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 10px 12px;
+}
+
+form.ask textarea:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.fine {
+  font-size: 13px;
+  margin: 8px 0;
+}
+
+.coach-foot {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.code-form input {
+  display: block;
+  width: 100%;
+  min-height: 44px;
+  margin-top: 4px;
+}
+
+button.checkin {
+  margin: 0 0 4px;
+}
+
 /* Rest bar and tabs */
 .rest {
   position: fixed;
@@ -1252,7 +1388,7 @@ ul.hist li span:last-child {
   bottom: 0;
   z-index: 10;
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(5, 1fr);
   background: var(--card);
   border-top: 1px solid var(--line);
   padding-bottom: env(safe-area-inset-bottom);

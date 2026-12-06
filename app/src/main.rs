@@ -1,6 +1,8 @@
 //! Gym Trainer: an offline-first PWA. The UI lives here; every training
 //! rule lives in the `engine` crate.
 
+mod coach;
+mod coach_tab;
 mod data_tab;
 mod fx;
 mod icons;
@@ -81,6 +83,7 @@ pub enum Tab {
     Plan,
     Workout,
     Progress,
+    Coach,
     Data,
 }
 
@@ -151,10 +154,12 @@ fn App() -> impl IntoView {
     });
     let tab = RwSignal::new(first_tab);
     provide_context(tab);
+    provide_context(coach::Coach::new());
     let tabs = [
         (Tab::Plan, "Plan", Icon::Calendar),
         (Tab::Workout, "Workout", Icon::Dumbbell),
         (Tab::Progress, "Progress", Icon::Chart),
+        (Tab::Coach, "Coach", Icon::Message),
         (Tab::Data, "Data", Icon::Database),
     ];
 
@@ -172,6 +177,7 @@ fn App() -> impl IntoView {
                 Tab::Plan => view! { <plan_tab::PlanTab /> }.into_any(),
                 Tab::Workout => view! { <workout_tab::WorkoutTab /> }.into_any(),
                 Tab::Progress => view! { <progress_tab::ProgressTab /> }.into_any(),
+                Tab::Coach => view! { <coach_tab::CoachTab /> }.into_any(),
                 Tab::Data => view! { <data_tab::DataTab /> }.into_any(),
             }}
         </main>
