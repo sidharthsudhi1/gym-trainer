@@ -3,6 +3,7 @@
 //! Pure Rust with no browser code, so `cargo test -p engine` runs natively.
 
 pub mod catalog;
+pub mod coach;
 pub mod data;
 pub mod log;
 pub mod program;
