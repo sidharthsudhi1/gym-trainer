@@ -27,7 +27,8 @@ pub struct WorkoutLog {
 }
 
 impl WorkoutLog {
-    /// A fresh workout for `session`. Weights start at what was used last time.
+    /// A fresh workout for `session`. Weights start at the auto-progression
+    /// target: last time's weight, or the next step up or down from it.
     pub fn start(
         session: &Session,
         session_index: usize,
@@ -38,9 +39,7 @@ impl WorkoutLog {
             .exercises
             .iter()
             .map(|pe| {
-                let weight_kg = last_sets(history, &pe.exercise_id)
-                    .and_then(|sets| sets.first())
-                    .map_or(0.0, |s| s.weight_kg);
+                let weight_kg = crate::progression::next_target(pe, history).weight_kg;
                 ExerciseLog {
                     planned: pe.clone(),
                     sets: vec![

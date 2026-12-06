@@ -6,4 +6,5 @@ pub mod catalog;
 pub mod data;
 pub mod log;
 pub mod program;
+pub mod progression;
 pub mod volume;

@@ -912,6 +912,17 @@ ul.prs li .muted {
   margin: 4px 0 8px;
 }
 
+/* Auto-progression target for this session. */
+.target {
+  margin: 4px 0 8px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  font-size: 14px;
+  font-weight: 500;
+}
+
 /* Weight gets the widest column so "102.5" fits on a 320 px screen. */
 .set {
   display: grid;

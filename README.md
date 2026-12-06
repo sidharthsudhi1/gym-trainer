@@ -13,6 +13,7 @@ An offline-first workout app (PWA) written in Rust. It builds a weekly training 
 | Sets end 0 to 3 reps short of failure; failure is not required | [Refalo et al. 2023](https://pmc.ncbi.nlm.nih.gov/articles/PMC9935748/) |
 | Strength goal: heavy main lifts (about 80%+ of 1RM) for 3 sets | ACSM 2026 |
 | Rest at least 90 s; heavy strength sets rest 3 min | [Singer et al. 2024](https://www.frontiersin.org/articles/10.3389/fspor.2024.1429789/full) |
+| Auto progression: one more rep each time inside the rep range; once every set reaches the top with reps in reserve, add the smallest jump (2.5 kg, or the next dumbbell), a 2 to 10% step; about 10% lighter after missing the bottom of the range twice | [ACSM 2009](https://pubmed.ncbi.nlm.nih.gov/19204579/), [Graham and Cleather 2021](https://doi.org/10.1519/JSC.0000000000003164) |
 
 Weekly volume uses the fractional method: a set counts fully for its main muscle and half for each helper muscle. When the chosen days, session length or equipment can't meet a target, the plan says which muscle falls short and by how much.
 
