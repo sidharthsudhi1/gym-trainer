@@ -88,7 +88,7 @@ impl AppData {
 
     pub fn from_json(json: &str) -> Result<Self, String> {
         let data: Self =
-            serde_json::from_str(json).map_err(|e| format!("Not a Gym Trainer backup: {e}"))?;
+            serde_json::from_str(json).map_err(|e| format!("Not a Next Set backup: {e}"))?;
         if data.version != DATA_VERSION {
             return Err(format!("Backup version {} is not supported.", data.version));
         }

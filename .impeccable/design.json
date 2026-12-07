@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
-  "generatedAt": "2026-12-07T01:26:48Z",
-  "title": "Design System: Gym Trainer",
+  "generatedAt": "2026-12-07T04:01:52Z",
+  "title": "Design System: Next Set",
   "extensions": {
     "colorMeta": {
       "ground": {
@@ -524,6 +524,14 @@
       "description": "Coach proposal rows: was → now in condensed tabular numerals; drops muted, under-twice-a-week in warning.",
       "html": "<ul class=\"ds-change\"><li><span>Shoulders</span><span class=\"nums\">5.5 → 7.5</span></li><li class=\"down\"><span>Quads</span><span class=\"nums\">10 → 7</span></li></ul>",
       "css": ".ds-change{max-width:358px;margin:0;padding:0;list-style:none;color:#fafafa;font:15px system-ui,sans-serif} .ds-change li{display:flex;justify-content:space-between;align-items:baseline;gap:12px;padding:6px 0;border-top:1px solid #2a2a2a} .ds-change li:first-child{border-top:0} .ds-change .nums{font:800 19px/1 'Barlow Condensed',system-ui,sans-serif;font-variant-numeric:tabular-nums} .ds-change li.down .nums{color:#9c9c9c}"
+    },
+    {
+      "name": "App Icon",
+      "kind": "custom",
+      "refersTo": null,
+      "description": "The logo: the Tag reading 01 (you are the only athlete) on a full-bleed ground square. Black and white only; numerals are Barlow Condensed 800 outlines. Source: app/icons/icon.svg.",
+      "html": "<svg class=\"ds-app-icon\" width=\"120\" height=\"120\" xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 512 512\" role=\"img\" aria-label=\"Next Set\"><rect width=\"512\" height=\"512\" rx=\"0\" fill=\"#0a0a0a\"/><rect x=\"64\" y=\"116\" width=\"384\" height=\"280\" rx=\"16\" fill=\"#f4f4f0\"/><path fill=\"#0a0a0a\" transform=\"matrix(0.27624 0 0 -0.27624 152.96 352.69)\" d=\"M23 199V501Q23 596 79.0 654.0Q135 712 228 712Q321 712 377.0 654.0Q433 596 433 501V199Q433 104 377.0 46.0Q321 -12 228 -12Q135 -12 79.0 46.0Q23 104 23 199ZM267 189V511Q267 537 256.5 553.0Q246 569 228 569Q210 569 199.5 553.0Q189 537 189 511V189Q189 163 199.5 147.0Q210 131 228 131Q246 131 256.5 147.0Q267 163 267 189Z M565 700H711Q716 700 719.5 696.5Q723 693 723 688V12Q723 7 719.5 3.5Q716 0 711 0H569Q564 0 560.5 3.5Q557 7 557 12V539Q557 544 552 544L478 540Q466 540 466 551L464 657Q464 667 474 670L550 697Q558 700 565 700Z\"/></svg>",
+      "css": ".ds-app-icon{display:block;width:120px;height:120px;border-radius:27px}"
     }
   ],
   "narrative": {
