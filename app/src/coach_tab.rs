@@ -4,16 +4,17 @@
 use crate::coach::{Coach, Mode, configured};
 use crate::icons::{Icon, Svg};
 use crate::{Tab, local_week, now_ms, scroll_to_top, this_week};
-use engine::catalog::exercise;
+use engine::catalog::{Muscle, exercise};
 use engine::change::{Change, Preview, proposed, visible};
 use engine::data::AppData;
 use engine::memory::Speaker;
 use engine::program::Session;
-use engine::volume::fmt_sets;
+use engine::volume::{fmt_sets, plan_frequency};
 
 /// Messages shown; older ones stay in the archive and the backup.
 const SHOWN: usize = 60;
 use leptos::{html::Textarea, prelude::*};
+use std::collections::BTreeMap;
 
 /// Coach text as paragraphs and bullet lists. Stray markdown bold is dropped.
 fn formatted(text: &str) -> impl IntoView + use<> {
@@ -76,21 +77,24 @@ fn proposal_body(
     show_after: RwSignal<bool>,
     apply: impl Fn() + Copy + 'static,
 ) -> impl IntoView {
+    // A warning only where a muscle drops below twice a week.
+    let (freq_before, freq_after) = (plan_frequency(&p.before), plan_frequency(&p.after));
     let sets = (!p.sets.is_empty()).then(|| {
         let items = p
             .sets
             .iter()
             .map(|c| {
-                let below = c.after < c.target;
+                let (before, after) = (fmt_sets(c.before), fmt_sets(c.after));
+                let times = |f: &BTreeMap<Muscle, u8>| f.get(&c.muscle).copied().unwrap_or(0);
+                let thin = times(&freq_after) < 2 && times(&freq_before) >= 2;
                 view! {
-                    <li class:below=below>
-                        {format!(
-                            "{}: {} of {} sets, was {}",
-                            c.muscle.name(),
-                            fmt_sets(c.after),
-                            fmt_sets(c.target),
-                            fmt_sets(c.before),
-                        )}
+                    <li class:down={c.after < c.before} class:thin=thin>
+                        <span>
+                            {c.muscle.name()}
+                            {thin.then(|| view! { <small>" · once a week"</small> })}
+                        </span>
+                        <span class="nums" aria-hidden="true">{format!("{before} → {after}")}</span>
+                        <span class="sr-only">{format!(": {after} sets a week, was {before}")}</span>
                     </li>
                 }
             })

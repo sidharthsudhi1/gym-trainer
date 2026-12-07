@@ -377,7 +377,8 @@ fn WorkoutBar() -> impl IntoView {
                 <fx::Ring fraction />
             </Show>
             <span class="wk-mini-text">
-                <strong>{status}</strong>
+                // Condensed numerals for the countdown only; sentences stay in the UI face.
+                <strong class:num=move || timer.left_ms().is_some_and(|ms| ms > 0.0)>{status}</strong>
                 <span>{name}</span>
             </span>
             <span class="wk-mini-go">"Resume"</span>

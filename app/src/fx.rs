@@ -162,10 +162,8 @@ pub fn Ticker(value: i64) -> impl IntoView {
     view! { <span class="ticker">{move || fmt_int(shown.get())}</span> }
 }
 
-/// The app's palette: Hevy blue, PR gold, done green, Tag white.
-const CONFETTI_COLORS: [&str; 6] = [
-    "#1d83ea", "#f5b300", "#22c55e", "#f4f4f0", "#4da3f5", "#f87171",
-];
+/// Paper bits in the world's own colours: Hevy blue and Tag white.
+const CONFETTI_COLORS: [&str; 4] = ["#1d83ea", "#f4f4f0", "#4da3f5", "#1670d0"];
 
 /// A one-off burst of paper bits over the whole screen. Hidden from screen
 /// readers and taps; skipped entirely when the phone asks for reduced motion.

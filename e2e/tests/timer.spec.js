@@ -112,7 +112,7 @@ test.describe('rest alerts', () => {
     await expect(page.getByLabel('Weight in kg').nth(2)).toHaveValue('57.5');
     await page.getByRole('button', { name: 'Finish workout' }).click();
     await page.getByRole('button', { name: 'Done' }).click();
-    await expect(page.locator('section.card.next h2')).toContainText('Lower A');
+    await expect(page.locator('section.next h2')).toContainText('Lower A');
   });
 });
 

@@ -1,18 +1,21 @@
-import { test, expect, open, tab, makePlan, stored, seed, startSession, logSet } from './helpers.js';
+import { test, expect, open, tab, makePlan, moreOptions, stored, seed, startSession, logSet } from './helpers.js';
 
-const block = (page) => page.locator('section.card.block');
+const block = (page) => page.locator('section.block');
 const KNEE_HEAVY = ['back-squat', 'hack-squat', 'bulgarian-split-squat', 'goblet-squat', 'split-squat'];
 const planIds = (saved) => saved.plan.sessions.flatMap((s) => s.exercises.map((e) => e.exercise_id));
 
 async function editSetup(page) {
   await tab(page, 'Program');
   await page.getByRole('button', { name: 'Edit', exact: true }).click();
+  await moreOptions(page);
 }
 
 test('a new plan starts week 1 of a 6-week block, and the format stays as before', async ({ page }) => {
   await open(page);
   await makePlan(page);
-  await expect(block(page).locator('h2')).toHaveText('Week 1 of 6');
+  await expect(block(page).locator('h2')).toHaveText('Training week');
+  await expect(block(page).locator('.tag-num')).toHaveText('1 of 6');
+  await expect(block(page).locator('.tag-sub')).toHaveText('Week 6 is the deload');
   await expect(block(page).locator('ol.block-weeks li')).toHaveCount(6);
   const saved = await stored(page);
   expect(saved.plan.start_week).toBeGreaterThan(2900);
@@ -26,17 +29,17 @@ test('the deload week halves the sets, lightens the load and says why', async ({
   const deload = block(page).getByRole('button', { name: 'Deload this week' });
   await deload.click();
   // One tap arms it; the second moves the block.
-  await expect(block(page).locator('h2')).toHaveText('Week 1 of 6');
+  await expect(block(page).locator('.tag-num')).toHaveText('1 of 6');
   await block(page).getByRole('button', { name: 'Tap again to confirm' }).click();
   await expect(block(page).locator('h2')).toHaveText('Deload week');
   await expect(block(page)).toContainText('half the sets, about 10% lighter');
 
   await tab(page, 'Today');
-  await expect(page.locator('section.card.week')).toContainText('· Deload week');
+  await expect(page.locator('section.week')).toContainText('· Deload week');
   // The session card previews the lighter session that will start.
   const first = (await stored(page)).plan.sessions[0].exercises;
   const half = first.reduce((n, pe) => n + Math.ceil(pe.sets / 2), 0);
-  await expect(page.locator('section.card.next .chips')).toContainText(`${half} sets`);
+  await expect(page.locator('section.next .chips')).toContainText(`${half} sets`);
   await page.getByRole('button', { name: 'Start workout' }).click();
   const check = page.getByRole('dialog', { name: 'How do you feel?' });
   await expect(check).toContainText('Deload week: half the sets');
@@ -57,7 +60,7 @@ test('the deload week halves the sets, lightens the load and says why', async ({
   await tab(page, 'Program');
   await block(page).getByRole('button', { name: 'Skip it and start a new block' }).click();
   await block(page).getByRole('button', { name: 'Tap again to confirm' }).click();
-  await expect(block(page).locator('h2')).toHaveText('Week 1 of 6');
+  await expect(block(page).locator('.tag-num')).toHaveText('1 of 6');
 });
 
 test('a plan from before training blocks starts its first block on load', async ({ page }) => {
@@ -68,7 +71,7 @@ test('a plan from before training blocks starts its first block on load', async 
   await seed(page, saved);
   expect((await stored(page)).plan.start_week).toBeGreaterThan(2900);
   await tab(page, 'Program');
-  await expect(block(page).locator('h2')).toHaveText('Week 1 of 6');
+  await expect(block(page).locator('.tag-num')).toHaveText('1 of 6');
 });
 
 test('the block length can be set', async ({ page }) => {
@@ -77,7 +80,7 @@ test('the block length can be set', async ({ page }) => {
   await editSetup(page);
   await page.getByLabel('Training block').selectOption('4');
   await page.getByRole('button', { name: 'Make my plan' }).click();
-  await expect(block(page).locator('h2')).toHaveText('Week 1 of 4');
+  await expect(block(page).locator('.tag-num')).toHaveText('1 of 4');
   expect((await stored(page)).settings.block_weeks).toBe(4);
 });
 

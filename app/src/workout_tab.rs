@@ -3,7 +3,7 @@
 //! finish screen.
 
 use crate::coach::{Coach, Mode, configured};
-use crate::fx::{self, Confetti, Ticker, fmt_int};
+use crate::fx::{self, Confetti, fmt_int};
 use crate::icons::{Icon, Svg};
 use crate::sheet::Sheet;
 use crate::{RestTimer, Tab, WorkoutOpen, fmt_clock, local_week, now_ms, scroll_to_top};
@@ -12,8 +12,8 @@ use engine::catalog::{Exercise, alternatives, exercise};
 use engine::cues::cues;
 use engine::data::AppData;
 use engine::log::{
-    Feel, Readiness, SetKind, SetLog, WorkoutLog, fmt_kg, last_sets, personal_records, sets_done,
-    volume_kg,
+    Feel, Readiness, SetKind, SetLog, WorkoutLog, e1rm, fmt_kg, last_sets, personal_records,
+    sets_done, volume_kg,
 };
 use engine::program::{PlannedExercise, Session, fmt_rest};
 use engine::progression::{Step, next_target};
@@ -33,6 +33,8 @@ pub struct Summary {
     sets: usize,
     volume_kg: f32,
     records: Vec<(String, f32)>,
+    /// The set behind the biggest new record: exercise, kg and reps.
+    best: Option<(String, f32, u8)>,
 }
 
 /// "1st", "2nd", "3rd", "11th", "22nd".
@@ -155,37 +157,69 @@ fn SummaryCard(summary: Summary) -> impl IntoView {
             .collect_view();
         view! { <ul class="prs">{items}</ul> }
     });
-    let tiles = [
-        (summary.minutes, "Minutes"),
-        (summary.sets as i64, "Sets"),
-        (summary.volume_kg.round() as i64, "Kg lifted"),
-        (summary.records.len() as i64, "Records"),
-    ]
-    .into_iter()
-    .enumerate()
-    .map(|(i, (value, label))| {
-        view! {
-            <div class="tile fade-in" style=format!("--i:{}", i + 1)>
-                <span class="v">
-                    <Ticker value />
-                </span>
-                <span class="k">{label}</span>
-            </div>
-        }
-    })
-    .collect_view();
+    // The Tag prints the headline: the biggest new record, or what was lifted.
+    let nth = format!(
+        "{} · your {} workout",
+        summary.session_name,
+        ordinal(summary.number)
+    );
+    let kg = summary.volume_kg.round() as i64;
+    let (big, sub) = match &summary.best {
+        Some((id, w, reps)) => (
+            view! {
+                {fmt_kg(*w)}
+                " "
+                <small>"kg"</small>
+                <span class="tag-x">{format!(" × {reps}")}</span>
+            }
+            .into_any(),
+            format!("{} · new record", exercise_name(id)),
+        ),
+        None if kg > 0 => (
+            view! {
+                {fmt_int(kg)}
+                " "
+                <small>"kg"</small>
+            }
+            .into_any(),
+            nth.clone(),
+        ),
+        None => (
+            view! {
+                {summary.sets}
+                " "
+                <small>"sets"</small>
+            }
+            .into_any(),
+            nth.clone(),
+        ),
+    };
+    // The rest on one line, leaving out what the Tag says and what is zero.
+    let mut facts: Vec<String> = Vec::new();
+    if summary.best.is_some() {
+        facts.push(nth);
+    }
+    if summary.minutes > 0 {
+        facts.push(format!("{} min", summary.minutes));
+    }
+    if !(summary.best.is_none() && kg == 0) {
+        facts.push(match summary.sets {
+            1 => "1 set".to_string(),
+            n => format!("{n} sets"),
+        });
+    }
+    if summary.best.is_some() && kg > 0 {
+        facts.push(format!("{} kg", fmt_int(kg)));
+    }
 
-    // The Tag carries the workout's number, like a race bib.
     view! {
-        <section class="card summary fade-in" aria-live="polite">
+        <section class="summary fade-in" aria-live="polite">
             <div class="tag">
                 <h2>"Workout complete"</h2>
-                <p class="tag-num">{summary.number}</p>
-                <p class="tag-sub">
-                    {format!("{} · your {} workout", summary.session_name, ordinal(summary.number))}
-                </p>
+                <p class="tag-num">{big}</p>
+                <p class="tag-sub">{sub}</p>
             </div>
-            <div class="tiles">{tiles}</div>
+            {(!facts.is_empty()).then(|| view! { <p class="summary-line">{facts.join(" · ")}</p> })}
             {records}
             {configured()
                 .then(|| {
@@ -216,7 +250,7 @@ fn SessionPicker() -> impl IntoView {
         state.with(|d| {
             if let Some(w) = &d.active {
                 return view! {
-                    <section class="card next">
+                    <section class="next">
                         <div class="tag">
                             <h2>{w.session_name.clone()}</h2>
                             <p class="tag-num">
@@ -281,19 +315,34 @@ fn SessionPicker() -> impl IntoView {
                 Some(block) => format!("{done} of {planned} sessions done · {block}"),
                 None => format!("{done} of {planned} sessions done"),
             };
-            let dots = (0..planned.max(done))
-                .map(|i| view! { <span class="dot" class:on={i < done}></span> })
+            // Monday to Sunday: days trained filled, today outlined. The
+            // line under it says the same in words for screen readers.
+            let weekday = |ms: i64| {
+                (js_sys::Date::new(&wasm_bindgen::JsValue::from_f64(ms as f64)).get_day() + 6) % 7
+            };
+            let trained: Vec<u32> = d
+                .logs
+                .iter()
+                .filter(|w| local_week(w.started_ms) == this_week)
+                .map(|w| weekday(w.started_ms))
+                .collect();
+            let today = weekday(now_ms());
+            let days = ["M", "T", "W", "T", "F", "S", "S"]
+                .into_iter()
+                .enumerate()
+                .map(|(i, letter)| {
+                    let i = i as u32;
+                    view! {
+                        <li class:done=trained.contains(&i) class:today=i == today>
+                            {letter}
+                        </li>
+                    }
+                })
                 .collect_view();
             let week = view! {
-                <section class="card week">
-                    <span class="badge-ico small">
-                        <Svg icon=Icon::Flame />
-                    </span>
-                    <div class="week-text">
-                        <strong>"This week"</strong>
-                        <span class="muted">{progress}</span>
-                    </div>
-                    <div class="dots" aria-hidden="true">{dots}</div>
+                <section class="week">
+                    <ol class="days" aria-hidden="true">{days}</ol>
+                    <p class="week-meta">{progress}</p>
                 </section>
             };
 
@@ -378,11 +427,14 @@ fn SessionPicker() -> impl IntoView {
                         }
                     });
                     view! {
-                        <section class="card next">
+                        <section class="next">
                             <div class="tag">
                                 <h2>{s.name.clone()}</h2>
                                 {tag}
                             </div>
+                            <button class="primary wide" on:click=start>
+                                "Start workout"
+                            </button>
                             <div class="chips">
                                 <span class="chip">
                                     <Svg icon=Icon::Clock />
@@ -398,9 +450,6 @@ fn SessionPicker() -> impl IntoView {
                                 </span>
                             </div>
                             <ul class="preview">{preview}</ul>
-                            <button class="primary wide" on:click=start>
-                                "Start workout"
-                            </button>
                         </section>
                     }
                     .into_any()
@@ -409,7 +458,7 @@ fn SessionPicker() -> impl IntoView {
             // The next session first, then the rest of the week in order.
             let mut cards = cards;
             let next = cards.remove(next_index);
-            let others = (!cards.is_empty()).then(|| view! { <p class="section-label">"Other sessions"</p> });
+            let others = (!cards.is_empty()).then(|| view! { <h2 class="list-head">"Other sessions"</h2> });
             view! {
                 {week}
                 {note}
@@ -433,7 +482,8 @@ fn SessionPicker() -> impl IntoView {
                     }
                 })
         }}
-        {sessions}
+        // One Tag per screen: the week and the next session wait until Done.
+        <Show when=move || summary.with(Option::is_none)>{sessions}</Show>
         <Sheet open=check title="How do you feel?">
             <ReadinessCheck chosen check />
         </Sheet>
@@ -624,6 +674,21 @@ pub fn ActiveWorkout() -> impl IntoView {
                 minutes: ((ended - saved.started_ms) / 60_000).max(0),
                 sets: sets_done(saved),
                 volume_kg: volume_kg(saved),
+                best: personal_records(history, saved)
+                    .iter()
+                    .max_by(|a, b| a.1.total_cmp(&b.1))
+                    .and_then(|(id, _)| {
+                        let e = saved
+                            .exercises
+                            .iter()
+                            .find(|e| &e.planned.exercise_id == id)?;
+                        let set = e
+                            .sets
+                            .iter()
+                            .filter(|s| s.done && s.counts())
+                            .max_by(|a, b| e1rm(a).total_cmp(&e1rm(b)))?;
+                        Some((id.clone(), set.weight_kg, set.reps))
+                    }),
                 records: personal_records(history, saved),
             })
         });

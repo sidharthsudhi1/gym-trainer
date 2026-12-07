@@ -31,8 +31,6 @@
   --good-text: #4ade80;
   --warn-bg: rgb(245 179 0 / 0.12);
   --warn-text: #fcd34d;
-  --gold: #f5b300;
-  --gold-soft: rgb(245 179 0 / 0.14);
   --danger: #f87171;
   --shadow: none;
   --radius: 14px;
@@ -194,8 +192,8 @@ a {
   width: 48px;
   height: 48px;
   border-radius: 14px;
-  background: var(--gold-soft);
-  color: var(--gold);
+  background: var(--accent-soft);
+  color: var(--accent-ink);
 }
 
 .badge-ico .ico {
@@ -451,13 +449,9 @@ fieldset.checks input {
   display: none;
 }
 
-.section-label {
-  margin: 22px 4px 6px;
-  font-size: 13px;
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--muted);
+h2.list-head {
+  margin: 24px 0 4px;
+  font-size: 17px;
 }
 
 /* Plan */
@@ -642,37 +636,64 @@ td.bad .status {
   height: 28px;
 }
 
-.card.week {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 12px 16px;
+/* Today: Monday to Sunday, days trained filled blue, today outlined. */
+.week {
+  margin: 4px 0 16px;
 }
 
-.week-text {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-}
-
-.dots {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
+ol.days {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
   gap: 6px;
-  max-width: 96px;
+  margin: 0 0 8px;
+  padding: 0;
+  list-style: none;
 }
 
-.dot {
-  width: 10px;
-  height: 10px;
-  border-radius: 999px;
-  background: var(--track);
+ol.days li {
+  display: grid;
+  place-items: center;
+  height: 32px;
+  border-radius: 8px;
+  background: var(--chip);
+  color: var(--muted);
+  font: 800 15px/1 var(--font-num);
 }
 
-.dot.on {
-  background: var(--accent);
+ol.days li.done {
+  background: var(--accent-fill);
+  color: var(--accent-text);
+}
+
+ol.days li.today {
+  outline: 2px solid var(--accent-ink);
+  outline-offset: -2px;
+  color: var(--text);
+}
+
+ol.days li.done.today {
+  outline-color: var(--text);
+  color: var(--accent-text);
+}
+
+.week-meta {
+  margin: 0;
+  color: var(--muted);
+  font-size: 14px;
+}
+
+/* The screen's one object stands on the ground, not in a card. */
+section.next,
+section.summary,
+section.block,
+section.plan-tag,
+section.lift-page,
+section.measure {
+  margin: 12px 0;
+}
+
+section.next ul.preview {
+  margin-top: 4px;
 }
 
 /* The Tag: session name, then the first lift's target in start-number
@@ -783,30 +804,22 @@ ul.preview li .muted {
   margin: 2px 0 0;
 }
 
-.tiles,
 .stats {
   display: grid;
   grid-template-columns: repeat(2, 1fr);
   gap: 8px;
 }
 
-.tile {
-  display: flex;
-  flex-direction: column;
-  padding: 10px 12px;
-  border-radius: 12px;
-  background: var(--chip);
-}
-
-.tile .v,
-.stat .v {
-  font: 800 32px/1.05 var(--font-num);
+.summary-line {
+  margin: 0 0 12px;
+  color: var(--muted);
+  font-size: 15px;
   font-variant-numeric: tabular-nums;
 }
 
-.tile .k {
-  font-size: 13px;
-  color: var(--muted);
+.stat .v {
+  font: 800 32px/1.05 var(--font-num);
+  font-variant-numeric: tabular-nums;
 }
 
 ul.prs {
@@ -823,7 +836,7 @@ ul.prs li {
 ul.prs li .ico {
   width: 18px;
   height: 18px;
-  color: var(--gold);
+  color: var(--accent-ink);
 }
 
 ul.prs li .muted {
@@ -832,7 +845,6 @@ ul.prs li .muted {
 }
 
 @media (min-width: 520px) {
-  .tiles,
   .stats {
     grid-template-columns: repeat(4, 1fr);
   }
@@ -1123,7 +1135,7 @@ details.cues a {
 }
 
 .set .n.typed {
-  color: var(--gold);
+  color: var(--accent-ink);
 }
 
 .set input {
@@ -1584,6 +1596,11 @@ button.checkin {
 }
 
 .wk-mini-text strong {
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.wk-mini-text strong.num {
   font: 800 20px/1.1 var(--font-num);
   font-variant-numeric: tabular-nums;
 }
@@ -2255,14 +2272,45 @@ ul.proposal-sessions .ex-list {
   font-size: 14px;
 }
 
+/* "Chest 10 → 7": the numbers in condensed tabular numerals, a drop
+   muted, the warning colour only for a muscle trained less than twice. */
 ul.sets-change {
   margin: 0;
-  padding-left: 18px;
-  font-size: 14px;
+  padding: 0;
+  list-style: none;
+  font-size: 15px;
 }
 
-ul.sets-change li.below {
+ul.sets-change li {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+  padding: 6px 0;
+  border-top: 1px solid var(--line);
+}
+
+ul.sets-change li:first-child {
+  border-top: 0;
+}
+
+ul.sets-change .nums {
+  font: 800 19px/1 var(--font-num);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+ul.sets-change li.down .nums {
+  color: var(--muted);
+}
+
+ul.sets-change li.thin,
+ul.sets-change li.thin .nums {
   color: var(--warn-text);
+}
+
+ul.sets-change small {
+  font-size: 13px;
 }
 
 .card.proposal .applied {
@@ -2280,4 +2328,44 @@ ul.sets-change li.below {
 
 .card.week-changed button {
   justify-self: start;
+}
+
+/* Program, first run: the rarely changed settings fold away. */
+button.more-toggle {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  column-gap: 8px;
+  width: 100%;
+  margin: 12px 0;
+  text-align: left;
+}
+
+button.more-toggle .ico {
+  width: 20px;
+  height: 20px;
+  transition: transform 0.2s ease-out;
+}
+
+button.more-toggle[aria-expanded="true"] .ico {
+  transform: rotate(180deg);
+}
+
+/* Bodyweight on its Tag: the number in the Tag's own numerals. */
+.tag .body-now .v {
+  font: inherit;
+}
+
+.tag .body-now small {
+  color: inherit;
+  font-size: 0.4em;
+  font-weight: 800;
+}
+
+section.block .muted {
+  margin: 0 0 12px;
+}
+
+.tag .body-now {
+  margin: 6px 0 4px;
 }

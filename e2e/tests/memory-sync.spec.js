@@ -108,7 +108,7 @@ test('saving the code backs up encrypted, and a new phone restores everything', 
   expect(restored.logs.map((w) => w.session_name)).toEqual(['Upper A']);
   expect(restored.plan.sessions.map((s) => s.name)).toEqual(['Upper A', 'Lower A', 'Upper B', 'Lower B']);
   await tab(phone, 'Today');
-  await expect(phone.locator('section.card.next h2')).toContainText('Lower A');
+  await expect(phone.locator('section.next h2')).toContainText('Lower A');
   await phone.context().close();
 });
 

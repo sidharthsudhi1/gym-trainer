@@ -16,7 +16,6 @@ pub enum Icon {
     Cloud,
     Download,
     Dumbbell,
-    Flame,
     Layers,
     Message,
     More,
@@ -49,9 +48,6 @@ impl Icon {
             }
             Icon::Dumbbell => {
                 r#"<rect x="5" y="6" width="3.5" height="12" rx="1"/><rect x="15.5" y="6" width="3.5" height="12" rx="1"/><path d="M2.5 10v4M21.5 10v4M8.5 12h7"/>"#
-            }
-            Icon::Flame => {
-                r#"<path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.07-2.14-.22-4.05 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.15.43-2.29 1-3a2.5 2.5 0 0 0 2.5 2.5z"/>"#
             }
             Icon::Layers => {
                 r#"<path d="m12 2 10 5-10 5L2 7z"/><path d="m2 17 10 5 10-5"/><path d="m2 12 10 5 10-5"/>"#

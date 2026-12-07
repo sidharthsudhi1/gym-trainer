@@ -58,6 +58,7 @@ export async function makePlan(page, { goal, days, minutes, sets, equipment } = 
   if (goal) await page.getByLabel('Goal').selectOption(goal);
   if (days) await page.getByLabel('Days per week').selectOption(String(days));
   if (minutes) await page.getByLabel('Session length').selectOption(String(minutes));
+  if (sets || equipment) await moreOptions(page);
   if (sets) await page.getByLabel(/Weekly hard sets/).fill(String(sets));
   if (equipment) {
     for (const name of EQUIPMENT) {
@@ -68,6 +69,12 @@ export async function makePlan(page, { goal, days, minutes, sets, equipment } = 
   }
   await page.getByRole('button', { name: 'Make my plan' }).click();
   await expect(page.getByRole('heading', { name: 'Weekly volume' })).toBeVisible();
+}
+
+/** Unfolds the setup's rarely changed options: sets, equipment, focus, joints. */
+export async function moreOptions(page) {
+  const more = page.getByRole('button', { name: 'More options' });
+  if ((await more.getAttribute('aria-expanded')) === 'false') await more.click();
 }
 
 export const stored = (page) => page.evaluate(() => JSON.parse(localStorage.getItem('gym-trainer')));
@@ -82,7 +89,10 @@ export async function seed(page, data) {
 /** Starts the session card whose heading starts with `name`. */
 export async function startSession(page, name) {
   await tab(page, 'Today');
-  const card = page.locator('main section.card').filter({ has: page.locator('h2', { hasText: name }) });
+  // A finish summary hides the sessions until Done.
+  const done = page.locator('section.summary').getByRole('button', { name: 'Done' });
+  if (await done.count()) await done.click();
+  const card = page.locator('main section.next, main section.session-row').filter({ has: page.locator('h2', { hasText: name }) });
   await card.getByRole('button', { name: /^Start/ }).click();
   // The readiness check is optional: start without answering.
   await page.getByRole('dialog', { name: 'How do you feel?' }).getByRole('button', { name: 'Start workout' }).click();

@@ -1,11 +1,15 @@
 import AxeBuilder from '@axe-core/playwright';
 import { test, expect, open, tab, settings, makePlan, stored, seed, startSession, logSet, DAY } from './helpers.js';
 
-/** Waits for running animations to end (infinite ones, like the shimmer, are skipped). */
+/** Waits for running animations to end (infinite ones, like the shimmer, are skipped).
+    One cancelled because its element left the page counts as ended. */
 const settle = (page) =>
   page.evaluate(() =>
     Promise.all(
-      document.getAnimations().filter((a) => a.effect.getComputedTiming().endTime !== Infinity).map((a) => a.finished),
+      document
+        .getAnimations()
+        .filter((a) => a.effect.getComputedTiming().endTime !== Infinity)
+        .map((a) => a.finished.catch(() => {})),
     ),
   );
 
@@ -41,6 +45,7 @@ test.describe('accessibility (Chromium)', () => {
       };
       await scan('plan');
       await page.getByRole('button', { name: 'Edit', exact: true }).click();
+      await page.getByRole('button', { name: 'More options' }).click();
       await page.getByLabel('Knees').check();
       await page.getByLabel('Chest', { exact: true }).check();
       await scan('setup with focus and spared joints');
@@ -56,10 +61,12 @@ test.describe('accessibility (Chromium)', () => {
       await scan('readiness check');
       await check.getByRole('button', { name: 'Start workout' }).click();
       await logSet(page, 0, { kg: 60, reps: 8, rir: 2 });
+      const rested = await page.evaluate(() => Date.now());
       await scan('workout, resting');
       // axe skips symbols like ✓, so check the ticked state by hand (WCAG 1.4.11: 3:1).
       expect(await contrast(page, '.set.done .tick')).toBeGreaterThanOrEqual(3);
-      await page.clock.fastForward(121_000);
+      // Just past the 2:00 rest, inside the 3 s of GO, however long the scan took.
+      await page.clock.fastForward(rested + 121_000 - (await page.evaluate(() => Date.now())));
       await expect(page.locator('section.wk-tag.go')).toBeVisible();
       await scan('workout, rest over');
       await page.getByRole('button', { name: /^Set 2,/ }).first().click();
@@ -74,7 +81,7 @@ test.describe('accessibility (Chromium)', () => {
       await scan('workout minimised');
       await page.locator('.wk-mini').click();
       await page.getByRole('button', { name: 'Finish workout' }).click();
-      await expect(page.locator('section.summary .tile').first()).toBeVisible();
+      await expect(page.locator('section.summary .tag')).toBeVisible();
       await scan('workout summary');
       await tab(page, 'Progress');
       await scan('progress overview');
@@ -241,6 +248,6 @@ test.describe('motion', () => {
     await finish.click();
     await expect(page.locator('section.summary')).toBeVisible();
     await expect(page.locator('.confetti')).toHaveCount(0);
-    expect(await page.locator('.tile', { hasText: 'Sets' }).locator('.v').textContent()).toBe(String(rows));
+    await expect(page.locator('.summary-line')).toContainText(`${rows} sets`);
   });
 });

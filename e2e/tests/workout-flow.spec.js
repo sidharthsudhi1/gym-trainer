@@ -11,7 +11,7 @@ test('the workout fills the screen, waits behind a bar when minimised, and reope
   await page.getByRole('button', { name: 'Minimise workout' }).click();
   await expect(page.locator('nav.tabs button')).toHaveCount(4);
   await expect(page.locator('.wk-mini')).toContainText('Workout in progress');
-  await expect(page.locator('section.card.next')).toContainText('Workout in progress');
+  await expect(page.locator('section.next')).toContainText('Workout in progress');
   await resume(page);
   await page.reload();
   await expect(page.locator('main.workout h2.page')).toHaveText('Upper A');
@@ -198,7 +198,7 @@ test('the screen stays awake during a workout and may sleep after it', async ({ 
   await expect.poll(() => page.evaluate(() => window.__lock)).toEqual(['request screen', 'release']);
 });
 
-test('the finish screen shows the workout number on the Tag', async ({ page }) => {
+test('the finish Tag prints the kg lifted when there is no record', async ({ page }) => {
   await open(page);
   await makePlan(page);
   for (const [i, name] of ['Upper A', 'Lower A'].entries()) {
@@ -207,7 +207,7 @@ test('the finish screen shows the workout number on the Tag', async ({ page }) =
     await page.getByRole('button', { name: 'Finish workout' }).click();
     const summary = page.locator('section.summary');
     await expect(summary.locator('.tag h2')).toHaveText('Workout complete');
-    await expect(summary.locator('.tag-num')).toHaveText(String(i + 1));
+    await expect(summary.locator('.tag-num')).toHaveText('480 kg');
     await expect(summary.locator('.tag-sub')).toHaveText(`${name} · your ${i === 0 ? '1st' : '2nd'} workout`);
     await page.getByRole('button', { name: 'Done' }).click();
   }

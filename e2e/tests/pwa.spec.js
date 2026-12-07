@@ -61,7 +61,7 @@ test.describe('offline and updates', () => {
     await expect(page.locator('nav.tabs button')).toHaveCount(4);
     await makePlan(page);
     await tab(page, 'Today');
-    await expect(page.locator('section.card.next')).toBeVisible();
+    await expect(page.locator('section.next')).toBeVisible();
     await context.setOffline(false);
   });
 
@@ -75,7 +75,7 @@ test.describe('offline and updates', () => {
     await context.setOffline(true);
     await page.reload();
     await tab(page, 'Today');
-    await expect(page.locator('section.card.next')).toBeVisible();
+    await expect(page.locator('section.next')).toBeVisible();
     await context.setOffline(false);
   });
 

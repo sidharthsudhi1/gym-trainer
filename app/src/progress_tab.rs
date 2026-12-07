@@ -227,7 +227,7 @@ fn headline(d: &AppData) -> Option<impl IntoView + use<>> {
                 this_count as i64,
                 (planned > 0).then(|| format!(" / {planned}")),
             )}
-            {stat(Icon::Flame, "Week streak", i64::from(streak), None)}
+            {stat(Icon::Check, "Week streak", i64::from(streak), None)}
             {stat(Icon::Dumbbell, "Workouts", d.logs.len() as i64, None)}
             {stat(Icon::Layers, "Kg, last 7 days", kg_week.round() as i64, None)}
         </section>
@@ -722,7 +722,26 @@ fn lift_page(d: &AppData, id: &str, lift: RwSignal<Option<String>>) -> impl Into
             _ => String::new(),
         },
     );
-    let latest = entries.last().map(e1rm_text).unwrap_or_default();
+    // The Tag: the latest estimated max, or the latest best reps for
+    // bodyweight work.
+    let big = entries.last().map(|h| {
+        if h.e1rm > 0.0 {
+            view! {
+                {fmt_kg(h.e1rm.round())}
+                " "
+                <small>"kg"</small>
+            }
+            .into_any()
+        } else {
+            view! {
+                {h.best.reps}
+                " "
+                <small>"reps"</small>
+            }
+            .into_any()
+        }
+    });
+    let weighted = entries.last().is_some_and(|h| h.e1rm > 0.0);
     let records: Vec<(u8, Option<(f32, i64)>)> = RECORD_REPS
         .iter()
         .map(|&reps| (reps, best_for_reps(&d.logs, id, reps)))
@@ -783,11 +802,20 @@ fn lift_page(d: &AppData, id: &str, lift: RwSignal<Option<String>>) -> impl Into
             <Svg icon=Icon::ChevronDown />
             "All lifts"
         </button>
-        <section class="card lift-page">
-            <h2>{name(id)}</h2>
-            <p class="muted">{if latest.is_empty() { count } else { format!("{latest} · {count}") }}</p>
-            {chart}
+        <section class="lift-page">
+            <div class="tag">
+                <h2>{name(id)}</h2>
+                <p class="tag-num">{big}</p>
+                <p class="tag-sub">
+                    {if weighted {
+                        format!("Estimated max · {count}")
+                    } else {
+                        format!("Best set, latest workout · {count}")
+                    }}
+                </p>
+            </div>
         </section>
+        {chart.map(|c| view! { <section class="card">{c}</section> })}
         {records}
         <section class="card">
             <h3>"History"</h3>
@@ -965,8 +993,29 @@ fn MeasureCard(measure: Measure, entries: Vec<BodyEntry>) -> impl IntoView {
             }
         })
         .collect_view();
+    if measure == Measure::Bodyweight {
+        let since = change.unwrap_or_else(|| format!("First entry, {}", fmt_date(latest.at_ms)));
+        return view! {
+            <section class="measure">
+                <div class="tag">
+                    <h2>{measure.name()}</h2>
+                    <p class="tag-num body-now">
+                        <span class="v">{fmt_kg(latest.value)}</span>
+                        " "
+                        <small>{unit}</small>
+                    </p>
+                    <p class="tag-sub">{since}</p>
+                </div>
+                <div class="card">
+                    {chart}
+                    <ul class="hist body-hist">{rows}</ul>
+                </div>
+            </section>
+        }
+        .into_any();
+    }
     view! {
-        <section class="card">
+        <section class="card measure">
             <h2>{measure.name()}</h2>
             <p class="body-now">
                 <span class="v">{fmt_kg(latest.value)}</span>
@@ -978,4 +1027,5 @@ fn MeasureCard(measure: Measure, entries: Vec<BodyEntry>) -> impl IntoView {
             <ul class="hist body-hist">{rows}</ul>
         </section>
     }
+    .into_any()
 }

@@ -143,7 +143,7 @@ test('bodyweight and measurements: add, check, chart and delete', async ({ page 
   await value.fill('80,0');
   await add.click();
 
-  const weight = page.locator('section.card', { has: page.locator('h2', { hasText: 'Bodyweight' }) });
+  const weight = page.locator('section.measure', { has: page.locator('h2', { hasText: 'Bodyweight' }) });
   await expect(weight.locator('.body-now .v')).toHaveText('80');
   await expect(weight).toContainText('−0.5 kg since');
   await expect(weight.locator('svg.trend')).toHaveAttribute('aria-label', 'Bodyweight went from 80.5 to 80 kg over 2 entries.');

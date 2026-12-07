@@ -42,7 +42,7 @@ Unlike logging apps such as Hevy, the plan and the numbers come from a rules eng
 - Offline-first: data lives on the phone (localStorage), with JSON backup and import. The coach Worker also keeps one encrypted backup in Workers KV, encrypted on the phone with a key made from the access code, and merged with the phone's data on each sync. No other server. Free to host (GitHub Pages under the `/gym-trainer/` subpath).
 - The rules engine owns weights, reps, sets and volume. The coach explains and proposes changes; it does not invent numbers.
 - Current features: plan generator with training blocks and deload weeks, focus muscles, joints to spare and lasting swaps; full-screen workout with the Tag as rest timer, rest alerts that work on iPhone (wake lock, beep), prefilled target reps, previous values, set types, notes, swaps, form cues and a readiness check; auto progression and records; progress in three parts (overview with calendar, muscle volume over 1, 4 or 12 weeks and editable past workouts; a page per lift with best weights at 1, 3, 5 and 10 reps; bodyweight and measurements); coach chat with workout review, weekly check-in and "Why these weights?"; coach-proposed changes from chat (the rest of this week, the plan for good, a swap, a deload or a new block) shown before and after with an Apply button; coach memory; encrypted cloud backup; backup files.
-- Planned features: none committed. Next: the Impeccable finish review and DESIGN.md.
+- Planned features: none committed. The design system is recorded in DESIGN.md.
 - Test suite: Playwright in Chromium (Android) and WebKit (iPhone), covering accessibility (axe, WCAG 2.1 AA), reduced motion, small screens, offline use and long histories.
 
 ## Brand Commitments

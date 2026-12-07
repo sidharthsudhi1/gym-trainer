@@ -42,25 +42,25 @@ test('the coach changes the rest of this week, and the usual plan comes back on 
 
   await card(page).getByRole('button', { name: 'Open Today' }).click();
   await expect(page.locator('nav.tabs button.active')).toHaveText('Today');
-  await expect(page.locator('section.card.next h2')).toHaveText('Full Body A');
-  await expect(page.locator('section.card.week')).toContainText('0 of 2 sessions done');
+  await expect(page.locator('section.next h2')).toHaveText('Full Body A');
+  await expect(page.locator('section.week')).toContainText('0 of 2 sessions done');
   await expect(page.locator('.week-changed')).toContainText('The coach changed the rest of this week.');
   await tab(page, 'Program');
-  await expect(page.locator('section.card.block')).toContainText('Today shows those sessions.');
+  await expect(page.locator('section.block')).toContainText('Today shows those sessions.');
 
   // A finished session is crossed off the week; the plan's rotation waits.
   await startSession(page, 'Full Body A');
   await logSet(page, 0, { kg: 60, reps: 8 });
   await page.getByRole('button', { name: 'Finish workout' }).click();
   await page.getByRole('button', { name: 'Done' }).click();
-  await expect(page.locator('section.card.next h2')).toHaveText('Full Body B');
-  await expect(page.locator('section.card.week')).toContainText('1 of 2 sessions done');
+  await expect(page.locator('section.next h2')).toHaveText('Full Body B');
+  await expect(page.locator('section.week')).toContainText('1 of 2 sessions done');
   saved = await stored(page);
   expect(saved.week_plan.sessions.map((s) => s.name)).toEqual(['Full Body B']);
   expect(saved.next_session).toBe(0);
 
   await page.getByRole('button', { name: 'Use my usual plan' }).click();
-  await expect(page.locator('section.card.next h2')).toHaveText('Upper A');
+  await expect(page.locator('section.next h2')).toHaveText('Upper A');
   await expect(page.locator('.week-changed')).toHaveCount(0);
   expect((await stored(page)).week_plan).toBeUndefined();
 });
@@ -100,7 +100,7 @@ test('plan changes, swaps and a deload are applied the same way', async ({ page 
   await expect(card(page).locator('h3')).toHaveText('Deload this week');
   await card(page).getByRole('button', { name: 'Apply' }).click();
   await card(page).getByRole('button', { name: 'Open Today' }).click();
-  await expect(page.locator('section.card.week')).toContainText('· Deload week');
+  await expect(page.locator('section.week')).toContainText('· Deload week');
 
   // Earlier proposals now show they were applied, not a second Apply.
   await tab(page, 'Coach');

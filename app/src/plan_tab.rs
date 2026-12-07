@@ -69,6 +69,8 @@ pub fn PlanTab() -> impl IntoView {
         open.set(false);
     };
     let initial = form.get_untracked();
+    // Equipment, sets, focus and joints fold away: the defaults suit most.
+    let more = RwSignal::new(false);
     let swapping = RwSignal::new(None::<String>);
     let swap_open = RwSignal::new(false);
 
@@ -90,9 +92,33 @@ pub fn PlanTab() -> impl IntoView {
 
     view! {
         <BlockCard />
+        <Show when=move || !has_plan.get()>
+            <section class="plan-tag">
+                <div class="tag">
+                    <h2>"Your plan"</h2>
+                    <p class="tag-num">
+                        {move || form.with(|f| f.days)}
+                        " "
+                        <small>"days a week"</small>
+                    </p>
+                    <p class="tag-sub">
+                        {move || {
+                            form.with(|f| {
+                                let goal = match f.goal {
+                                    Goal::Hypertrophy => "Build muscle",
+                                    Goal::Strength => "Get stronger",
+                                };
+                                format!("{goal} · {} min · {}-week blocks", f.session_minutes, f.block_weeks)
+                            })
+                        }}
+                    </p>
+                </div>
+            </section>
+        </Show>
         <section class="card setup">
             <div class="setup-head">
-                <h2>"Your setup"</h2>
+                // On first run the Tag above names the plan; the heading stays for screen readers.
+                <h2 class:sr-only=move || !has_plan.get()>"Your setup"</h2>
                 <Show when=move || has_plan.get()>
                     <button
                         class="small"
@@ -172,6 +198,17 @@ pub fn PlanTab() -> impl IntoView {
                         .collect_view()}
                 </select>
             </label>
+            <button
+                type="button"
+                class="more-toggle"
+                aria-expanded=move || more.get().to_string()
+                aria-controls="more-options"
+                on:click=move |_| more.update(|m| *m = !*m)
+            >
+                <span>"More options"</span>
+                <Svg icon=Icon::ChevronDown />
+            </button>
+            <div id="more-options" hidden=move || !more.get()>
             <label>
                 {move || format!("Weekly hard sets per muscle: {}", form.with(|f| f.weekly_sets))}
                 <input
@@ -260,6 +297,7 @@ pub fn PlanTab() -> impl IntoView {
                     })
                     .collect_view()}
             </fieldset>
+            </div>
             <YourSwaps />
             <button class="primary wide" on:click=make_plan>
                 "Make my plan"
@@ -296,19 +334,19 @@ fn BlockCard() -> impl IntoView {
                 }
             })
             .collect_view();
-        let (title, text, action) = if deload {
+        let (title, sub, text, action) = if deload {
             (
-                "Deload week".to_string(),
+                "Deload week",
+                "Recover, then a new block".to_string(),
                 DELOAD_ADVICE.to_string(),
                 "Skip it and start a new block",
             )
         } else {
             (
-                format!("Week {} of {}", b.week, b.weeks),
-                format!(
-                    "Week {} is a deload: half the sets, about 10% lighter, so fatigue drops before the next block.",
-                    b.weeks
-                ),
+                "Training week",
+                format!("Week {} is the deload", b.weeks),
+                "The deload halves the sets and takes about 10% off the weights, so fatigue drops before the next block."
+                    .to_string(),
                 "Deload this week",
             )
         };
@@ -327,8 +365,16 @@ fn BlockCard() -> impl IntoView {
             });
         };
         Some(view! {
-            <section class="card block">
-                <h2>{title}</h2>
+            <section class="block">
+                <div class="tag">
+                    <h2>{title}</h2>
+                    <p class="tag-num">
+                        {b.week}
+                        " "
+                        <small>{format!("of {}", b.weeks)}</small>
+                    </p>
+                    <p class="tag-sub">{sub}</p>
+                </div>
                 <ol class="block-weeks" aria-hidden="true">{weeks}</ol>
                 <p class="muted">{text}</p>
                 {changed.then(|| view! {
