@@ -184,29 +184,61 @@ test('finishing shows a summary, and a heavier lift counts as a record', async (
   await expect(summary.locator('ul.prs li')).toHaveText(/Bench Press\s*est\. max 87 kg/);
 });
 
-test('the workout header tracks sets, volume and the current exercise', async ({ page }) => {
+test('one exercise is open at a time, and the list follows the sets', async ({ page }) => {
   await startSession(page, 'Upper A');
   const cards = page.locator('main section.ex-card');
-  const total = await page.getByRole('button', { name: 'Mark set done' }).count();
-  await expect(page.locator('.wk-stats')).toContainText(`0/${total}`);
+  const total = (await stored(page)).active.exercises.reduce((n, e) => n + e.sets.length, 0);
+  const bar = page.getByRole('progressbar', { name: 'Sets done' });
+  await expect(bar).toHaveAttribute('aria-valuetext', `0 of ${total} sets`);
   await expect(cards.first()).toHaveClass(/current/);
+  await expect(cards.nth(1)).toHaveClass(/folded/);
+  await expect(page.getByRole('button', { name: 'Mark set done' })).toHaveCount(3);
   for (let i = 0; i < 3; i++) await logSet(page, i, { kg: 50, reps: 10 });
-  await expect(page.locator('.wk-stats')).toContainText(`3/${total}`);
-  await expect(page.locator('.wk-stats')).toContainText('1,500 kg');
-  // The first exercise is done, so the highlight moves on.
+  await expect(bar).toHaveAttribute('aria-valuetext', `3 of ${total} sets`);
+  // The first exercise is done, so it folds to a line and the next opens.
   await expect(cards.first()).toHaveClass(/complete/);
-  await expect(cards.first().locator('.count')).toHaveText('3/3');
+  await expect(cards.first()).toHaveClass(/folded/);
+  await expect(cards.first().locator('.ex-line-sum')).toHaveText('3 sets · 50 kg × 10');
   await expect(cards.nth(1)).toHaveClass(/current/);
-  await expect(page.getByRole('button', { name: 'Mark set done' }).first()).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByRole('button', { name: 'Mark set done' }).first()).toHaveAttribute('aria-pressed', 'false');
   await expect(page.getByRole('button', { name: 'Finish workout' })).not.toHaveClass(/shimmer/);
+
+  // Tapping a later exercise opens it, and the Tag follows.
+  const third = await cards.nth(2).locator('h3').textContent();
+  await cards.nth(2).locator('button.ex-line').click();
+  await expect(cards.nth(2)).toHaveClass(/current/);
+  await expect(page.locator('section.wk-tag .tag-sub')).toContainText(`Next: ${third}, set 1 of`);
+  await logSet(page, 0, { kg: 30, reps: 10 });
+  // Its next set stays up, rather than jumping back to the second exercise.
+  await page.getByRole('button', { name: 'Skip rest' }).click();
+  await expect(page.locator('section.wk-tag h2')).toHaveText(third);
+  await expect(page.locator('section.wk-tag .tag-sub')).toContainText('Set 2 of');
+
+  // A finished exercise can be reopened to fix a set.
+  await cards.first().locator('button.ex-line').click();
+  await expect(page.getByRole('button', { name: 'Mark set done' }).first()).toHaveAttribute('aria-pressed', 'true');
+});
+
+test('the Tag keeps one height from set to rest', async ({ page }) => {
+  await startSession(page, 'Upper A');
+  const tag = page.locator('section.wk-tag');
+  const before = (await tag.boundingBox()).height;
+  await logSet(page, 0, { kg: 50, reps: 10 });
+  await expect(page.getByRole('button', { name: 'Skip rest' })).toBeVisible();
+  expect((await tag.boundingBox()).height).toBe(before);
 });
 
 test.describe('auto progression', () => {
-  const firstTarget = (page) => page.locator('main section.ex-card').first().locator('.target');
+  // Why this target, under the Tag's numbers.
+  const why = (page) => page.locator('section.wk-tag .tag-why');
 
   test('a first attempt asks for a starting weight', async ({ page }) => {
     await startSession(page, 'Upper A');
-    await expect(firstTarget(page)).toHaveText('First time: pick a weight you can lift 6–10 times with 1–3 reps left in reserve.');
+    await expect(why(page)).toHaveText('First time: pick a weight you can lift 6–10 times.');
+    await page.locator('summary', { hasText: 'Why these numbers?' }).click();
+    await expect(page.locator('details.why p')).toHaveText(
+      '3 sets of 6–10 reps. Stop each set with 1–3 reps left, meaning you could still have done that many more. Rest 2:00 between sets.',
+    );
   });
 
   test('every set at the top of the range adds weight next time', async ({ page }) => {
@@ -217,7 +249,8 @@ test.describe('auto progression', () => {
     await expect(page.locator('section.next')).toBeVisible();
     await startSession(page, 'Upper A');
     await expect(page.getByLabel('Weight in kg').first()).toHaveValue('62.5');
-    await expect(firstTarget(page)).toHaveText('Target: 62.5 kg × 6. Up 2.5 kg: every set reached 10 last time.');
+    await expect(page.locator('section.wk-tag .tag-num')).toHaveText('62.5 kg × 6');
+    await expect(why(page)).toHaveText('Up 2.5 kg: every set reached 10 last time.');
   });
 
   test('inside the range keeps the weight and adds a rep', async ({ page }) => {
@@ -226,7 +259,8 @@ test.describe('auto progression', () => {
     await page.getByRole('button', { name: 'Finish workout' }).click();
     await startSession(page, 'Upper A');
     await expect(page.getByLabel('Weight in kg').first()).toHaveValue('60');
-    await expect(firstTarget(page)).toHaveText('Target: 60 kg × 9, one more rep than last time.');
+    await expect(page.locator('section.wk-tag .tag-num')).toHaveText('60 kg × 9');
+    await expect(why(page)).toHaveText('One more rep than last time.');
   });
 
   test('the next-up card previews the targets', async ({ page }) => {

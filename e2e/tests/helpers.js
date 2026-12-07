@@ -38,6 +38,13 @@ export async function tab(page, name) {
   await page.locator('nav.tabs button', { hasText: name }).click();
 }
 
+/** Answers the embedded demo player with an empty page, so tests stay offline. */
+export async function stubDemos(page) {
+  await page.route('https://www.youtube-nocookie.com/**', (route) =>
+    route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>Demo</title>' }),
+  );
+}
+
 /** Back to the workout in progress from the bar above the tabs. */
 export async function resume(page) {
   await page.locator('.wk-mini').click();

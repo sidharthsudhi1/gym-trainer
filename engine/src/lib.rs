@@ -9,6 +9,7 @@ pub mod change;
 pub mod coach;
 pub mod cues;
 pub mod data;
+pub mod demos;
 pub mod log;
 pub mod memory;
 pub mod program;

@@ -888,6 +888,12 @@ main.workout {
   margin: 0 0 6px -8px;
 }
 
+.wk-time {
+  color: var(--muted);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
 .wk-top .page {
   flex: 1;
   min-width: 0;
@@ -898,10 +904,33 @@ main.workout {
   white-space: nowrap;
 }
 
-/* The Tag during a workout: smaller numerals, so the cards keep room. */
+/* The Tag during a workout: smaller numerals, so the cards keep room. Every
+   line is one line high and the last row is always there, so the Tag keeps
+   one height and the list under it never jumps. */
 .wk-tag {
   margin: 0;
   padding: 10px 14px 12px;
+}
+
+.wk-tag h2,
+.wk-tag .tag-sub,
+.tag-why {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tag-row {
+  height: 44px;
+  margin-top: 8px;
+  display: flex;
+  align-items: flex-start;
+}
+
+.tag-why {
+  margin: 0;
+  color: var(--tag-muted);
+  font-size: 14px;
 }
 
 .wk-tag .tag-num {
@@ -914,10 +943,11 @@ main.workout {
 }
 
 .tag-actions {
+  flex: 1;
+  align-self: stretch;
   display: grid;
   grid-template-columns: repeat(3, 1fr);
   gap: 6px;
-  margin-top: 10px;
 }
 
 .tag-actions button {
@@ -926,33 +956,6 @@ main.workout {
   border-color: var(--tag-muted);
   color: var(--tag-ink);
   font-weight: 700;
-}
-
-.wk-stats {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 8px;
-  margin: 12px 0 4px;
-}
-
-.wk-stats div {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-}
-
-.wk-stats .k {
-  font-size: 12px;
-  font-weight: 700;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
-  color: var(--muted);
-}
-
-.wk-stats .v {
-  font: 800 24px/1.1 var(--font-num);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
 }
 
 .wk-bar {
@@ -1013,10 +1016,186 @@ main.workout {
 }
 
 .ex-head .icon-btn {
-  width: 40px;
-  height: 40px;
-  min-height: 40px;
-  margin: -6px -8px -6px 0;
+  width: 44px;
+  height: 44px;
+  min-height: 44px;
+  margin: -8px -10px -8px 0;
+}
+
+.ex-muscle {
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+/* A folded exercise: one line, the whole card opens it. */
+.ex-card.folded {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 16px;
+  margin: 8px 0;
+}
+
+.ex-line-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.ex-card.folded h3 {
+  margin: 0;
+  font-size: 16px;
+}
+
+.ex-line-sum {
+  color: var(--muted);
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+
+.ex-line-done {
+  display: grid;
+  color: var(--good-text);
+}
+
+.ex-line-done .ico {
+  width: 20px;
+  height: 20px;
+}
+
+button.ex-line {
+  position: absolute;
+  inset: 0;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: inherit;
+  background: transparent;
+}
+
+button.ex-line:active {
+  transform: none;
+}
+
+.ex-card.folded:has(button.ex-line:active) {
+  background: var(--chip);
+}
+
+/* Quiet text action in blue ink. */
+button.link {
+  min-height: 44px;
+  padding: 0 4px;
+  border: 0;
+  background: none;
+  color: var(--accent-ink);
+  font-weight: 600;
+}
+
+.ex-help {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 2px 0 4px;
+}
+
+.ex-help .cue,
+.ex-help .cue-list {
+  flex: 1;
+  min-width: 0;
+  margin: 12px 0 0;
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.ex-help .cue-list {
+  padding-left: 18px;
+}
+
+.ex-help button.link {
+  flex: none;
+  margin-left: auto;
+}
+
+.ex-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ex-foot button.small {
+  margin-top: 0;
+}
+
+details.why {
+  border: 0;
+  padding: 0;
+  font-size: 14px;
+}
+
+details.why summary {
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  color: var(--accent-ink);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+details.why p {
+  margin: 0 0 6px;
+  color: var(--muted);
+}
+
+/* How to do it (sheet) */
+.how-name {
+  margin: 0 0 8px;
+  font-size: 17px;
+}
+
+/* The demo keeps its 16:9 space while the player loads. */
+.how-video {
+  aspect-ratio: 16 / 9;
+  margin: 0 0 12px;
+  border-radius: 12px;
+  background: var(--chip);
+  overflow: hidden;
+}
+
+.how-video iframe {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
+}
+
+.how-steps {
+  margin: 0 0 12px;
+  padding-left: 20px;
+}
+
+.how-steps li {
+  margin: 6px 0;
+}
+
+.how-facts {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 4px 12px;
+  margin: 0 0 16px;
+  font-size: 14px;
+}
+
+.how-facts dt {
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.how-facts dd {
+  margin: 0;
 }
 
 .ex-note {
@@ -1036,45 +1215,6 @@ main.workout {
   background: var(--warn-bg);
   color: var(--warn-text);
   font-size: 14px;
-}
-
-details.cues {
-  margin: 4px 0 6px;
-  font-size: 14px;
-}
-
-details.cues summary {
-  min-height: 36px;
-  display: flex;
-  align-items: center;
-  color: var(--accent-ink);
-  font-weight: 600;
-  cursor: pointer;
-}
-
-details.cues ul {
-  margin: 0 0 6px;
-  padding-left: 18px;
-}
-
-details.cues li {
-  margin: 2px 0;
-}
-
-details.cues a {
-  color: var(--accent-ink);
-  font-weight: 600;
-}
-
-/* Auto-progression target for this session. */
-.target {
-  margin: 4px 0 8px;
-  padding: 6px 10px;
-  border-radius: 10px;
-  background: var(--accent-soft);
-  color: var(--accent-ink);
-  font-size: 14px;
-  font-weight: 500;
 }
 
 /* Weight gets the widest column so "102.5" fits on a 320 px screen. */
@@ -1109,10 +1249,10 @@ details.cues a {
 
 .set-del {
   position: absolute;
-  top: 0;
-  right: 0;
-  bottom: 0;
-  width: 88px;
+  top: 1px;
+  right: 1px;
+  bottom: 1px;
+  width: 87px;
   border: 0;
   border-radius: 10px;
   background: var(--danger);
@@ -1166,6 +1306,18 @@ details.cues a {
 /* Hints like "6–10" fit the narrow reps and RIR columns on a 320 px screen. */
 .set input::placeholder {
   font-size: 14px;
+  color: var(--muted);
+  opacity: 1;
+}
+
+/* Until a set is ticked its numbers are the trainer's suggestion: quieter
+   than a logged set, full white while being edited. */
+.set:not(.done) input {
+  color: var(--muted);
+}
+
+.set:not(.done) input:focus {
+  color: var(--text);
 }
 
 .set.done input {

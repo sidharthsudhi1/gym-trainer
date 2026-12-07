@@ -153,6 +153,29 @@ impl Target {
             ),
         }
     }
+
+    /// Why this target, without repeating the weight and reps the workout
+    /// screen already shows.
+    pub fn reason(&self, planned: &PlannedExercise) -> String {
+        match self.step {
+            Step::Start => format!(
+                "First time: pick a weight you can lift {}–{} times.",
+                planned.rep_min, planned.rep_max
+            ),
+            Step::AddWeight => format!(
+                "Up {} kg: every set reached {} last time.",
+                fmt_kg(increment_kg(&planned.exercise_id)),
+                planned.rep_max
+            ),
+            Step::AddReps => "One more rep than last time.".to_string(),
+            Step::Hold => "Same weight: last time was harder than planned.".to_string(),
+            Step::Repeat => format!("Same weight: last time fell short of {}.", planned.rep_min),
+            Step::Reduce => format!(
+                "About 10% lighter after falling short of {} twice in a row.",
+                planned.rep_min
+            ),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -238,6 +261,31 @@ mod tests {
             t.describe(&planned("bench-press")),
             "Target: 62.5 kg × 6. Up 2.5 kg: every set reached 10 last time."
         );
+        assert_eq!(
+            t.reason(&planned("bench-press")),
+            "Up 2.5 kg: every set reached 10 last time."
+        );
+    }
+
+    #[test]
+    fn the_reason_never_repeats_the_target() {
+        let p = planned("bench-press");
+        for step in [
+            Step::Start,
+            Step::AddWeight,
+            Step::AddReps,
+            Step::Hold,
+            Step::Repeat,
+            Step::Reduce,
+        ] {
+            let t = Target {
+                weight_kg: 62.5,
+                reps: 9,
+                step,
+            };
+            let why = t.reason(&p);
+            assert!(!why.contains("62.5") && !why.contains("× 9"), "{why}");
+        }
     }
 
     #[test]

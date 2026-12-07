@@ -59,7 +59,7 @@ Name: "Next Set".
 ## Evidence on Hand
 
 - Research citations behind the rules are listed in README.md and on the Plan screen.
-- No exercise demo media or form-cue content exists yet; do not invent images or videos of exercises.
+- Every exercise has written form cues (`engine/src/cues.rs`) and one demo video embedded from YouTube (`engine/src/demos.rs`), chosen by hand from real coaches' channels and checked to exist. Do not invent images or videos of exercises; a new exercise needs a real video chosen and checked the same way.
 
 ## Product Principles
 

@@ -235,8 +235,8 @@ A near-black, almost colourless world with one light object and one blue voice.
 ### Primary
 - **Hevy Blue** (`hevy-blue`): bars, rings, progress fills, chart lines, focus outlines and the current exercise card's border. Never a text colour on dark, never behind white text.
 - **Hevy Blue Fill** (`hevy-blue-fill`): the deeper blue behind white text (4.9:1): the primary button, selected segments and options, trained days in the week strip, calendar days, the user's chat bubble, the rest bar. It is also the GO numeral on the workout Tag.
-- **Hevy Blue Ink** (`hevy-blue-ink`): blue text and icons on dark surfaces: links, the active tab, muscle chips, target notes, "How to do it", the today outline in the week strip.
-- **Hevy Blue Soft** (`hevy-blue-soft`): the tinted ground behind blue ink (muscle chips, target notes, icon badges, the active tab's pill).
+- **Hevy Blue Ink** (`hevy-blue-ink`): blue text and icons on dark surfaces: links, the active tab, muscle chips, "How to do it" and "Why these numbers?", the today outline in the week strip.
+- **Hevy Blue Soft** (`hevy-blue-soft`): the tinted ground behind blue ink (muscle chips, icon badges, the active tab's pill).
 
 ### Secondary
 - **Done Green** (`done-green`, with `done-green-ink`, `done-green-soft`, `on-done`): a set ticked, a target met, a rest that is over. The tick fills solid green; the set's inputs take the soft green. It never means "go" or "action".
@@ -268,14 +268,14 @@ A near-black, almost colourless world with one light object and one blue voice.
 
 ### Hierarchy
 - **Numeral display** (`numeral-display`): the Tag's headline number. The workout Tag sets it at 52px so the exercise cards keep room; units inside it drop to 0.4em, uppercase.
-- **Numeral headline / title / inline** (`numeral-headline`, `numeral-title`, `numeral-inline`): Progress stats (32px), record tiles and bodyweight (28–36px), workout stats and the rest bar countdown (20–24px), and "was → now" set changes (19px).
+- **Numeral headline / title / inline** (`numeral-headline`, `numeral-title`, `numeral-inline`): Progress stats (32px), record tiles and bodyweight (28–36px), the rest bar countdown (20–24px), and "was → now" set changes (19px).
 - **Tag label** (`tag-label`, uppercase): the line above the Tag's number (session name, REST, GO, block name).
 - **Wordmark** (`wordmark`, uppercase): "NEXT SET" in the header, and the week strip's M–S letters at 15px.
 - **Headline** (`headline`): workout title, sheet titles, the finish summary.
 - **Title** (`title`): section heads above lists, exercise names, session names.
 - **Body** (`body`) and **Body small** (`body-small`): copy, meta lines, notes, coach text.
 - **Label** (`label`): chips, table heads, captions.
-- **Stat key** (`stat-key`, uppercase, muted): the key above a workout stat value (TIME, SETS, VOLUME). It labels a number directly below it; it is not a section heading.
+- **Stat key** (`stat-key`, uppercase, muted): the key above a Progress stat value. It labels a number directly below it; it is not a section heading.
 
 **The Numerals Only Rule.** Barlow Condensed is for numerals, Tag labels, the wordmark and countdowns. A sentence set in it is a defect.
 
@@ -287,7 +287,7 @@ A near-black, almost colourless world with one light object and one blue voice.
 
 A single column, centred, at most 640px wide with 16px side padding, built for a 390px iPhone and verified at 320px. The header (wordmark left, round settings button right) sits under the safe area. The bottom tab bar (Today, Program, Progress, Coach) is fixed, 64px tall plus the home-indicator inset; while a workout is open elsewhere, a full-width blue rest bar (56px) rides directly above it. Main content reserves 160px of bottom padding so neither covers the last row.
 
-The workout is full screen without the tab bar: its title row, the Tag and the progress bar stay sticky on the ground while exercise cards scroll beneath.
+The workout is full screen without the tab bar: its title row (with the elapsed time), the Tag and the progress bar stay sticky on the ground. Below them one exercise is open with its sets; every other exercise folds to a single line (a check once done), and tapping a line opens it. The open exercise scrolls to just under the Tag whenever it changes.
 
 Spacing runs on a 4px base, mostly 6, 8, 12 and 16px, with 24px above a list heading. Rows inside a list are separated by 1px hairlines rather than gaps. Pieces of the Tag's number wrap rather than overflow on a 320px screen; the set row gives the weight column the widest share so "102.5" fits. Progress stats go from two columns to four at 520px.
 
@@ -308,7 +308,7 @@ Softly rounded rectangles, tighter for small things: week days 8px, the Tag, fie
 ### The Tag (signature)
 The start number. A Tag White block with black ink: an uppercase Tag label, a huge condensed numeral with units at 0.4em, and one muted sub-line. It stands directly on the ground, never inside a card, and there is one per screen:
 - **Today:** the next session and its first lift's target ("62.5 KG × 10"), or the workout in progress.
-- **Workout:** the Now Tag, sticky at top: next set's weight × reps, then the rest countdown with −15 s, +15 s and Skip rest as outlined Tag buttons, then GO with the numeral in Hevy Blue Fill. The numeral rolls (anime.js) whenever its value changes.
+- **Workout:** the Now Tag, sticky at top: next set's weight × reps with one line on why (the progression reason), then the rest countdown with −15 s, +15 s and Skip rest as outlined Tag buttons, then GO with the numeral in Hevy Blue Fill. The numeral rolls (anime.js) whenever its value changes.
 - **Finish:** the best new record, otherwise the session's volume in kg. The week strip and next session stay hidden until Done, so the record is the only Tag.
 - **Program:** the block week ("1 of 6"); first run: "Your plan" days.
 - **Progress:** a lift's estimated max on its page; bodyweight on Body.
