@@ -67,12 +67,13 @@ test('rejects files that are not backups', async ({ page }) => {
     file('future.json', '{"version": 2}'),
     file('photo.png', '\x89PNG\r\n\x1a\n', 'image/png'),
   ];
+  const msg = page.locator('section.card', { has: page.getByRole('heading', { name: 'Backup file' }) }).locator('p.msg');
   for (const f of bad) {
     await importFile(page, f);
-    await expect(page.locator('p.msg'), f.name).not.toBeEmpty();
+    await expect(msg, f.name).not.toBeEmpty();
     await expect(page.locator('.warn')).toHaveCount(0);
   }
-  await expect(page.locator('p.msg')).toContainText('Not a Next Set backup');
+  await expect(msg).toContainText('Not a Next Set backup');
   expect(await stored(page)).toEqual(before);
 });
 

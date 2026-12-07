@@ -168,19 +168,67 @@ impl Sync {
         {
             return Ok(());
         }
-        let sealed = promise_text(seal(code, &json, salt))
-            .await
-            .map_err(|_| Status::Failed("This browser couldn't encrypt the backup.".into()))?;
-        let put = send("PUT", &url, code, Some(&sealed))
-            .await
-            .map_err(|_| Status::Offline)?;
-        match put.status() {
-            200 | 204 => {
-                self.synced.set_value(Some(json));
-                Ok(())
+        upload(&url, code, &json, salt).await?;
+        self.synced.set_value(Some(json));
+        Ok(())
+    }
+
+    /// Deletes everything and starts again. With `cloud`, the cloud copy is
+    /// first replaced by empty data, without merging, so the old data can't
+    /// come back; if that fails, nothing is deleted. Without it, this phone
+    /// forgets the access code, so the cloud copy is kept but not merged in.
+    pub async fn reset(
+        &self,
+        state: RwSignal<AppData>,
+        coach: Coach,
+        cloud: bool,
+    ) -> Result<(), String> {
+        let fresh = AppData::default();
+        match coach.code.get_untracked() {
+            Some(code) if cloud => {
+                let url = endpoint("/sync").ok_or("Cloud backup isn't set up in this build.")?;
+                if self.running.get_value() {
+                    return Err("A backup is running. Try again in a moment.".into());
+                }
+                if let Some(t) = self.timer.get_value() {
+                    t.clear();
+                    self.timer.set_value(None);
+                }
+                let before = self.status.get_untracked();
+                self.running.set_value(true);
+                self.status.set(Status::Working);
+                let result = upload(&url, &code, &fresh.to_json(), None).await;
+                self.running.set_value(false);
+                self.again.set_value(false);
+                if result.is_err() {
+                    self.status.set(before);
+                    self.schedule(state, coach);
+                    return Err(
+                        "Couldn't delete the cloud backup, so nothing was deleted. Try again when you're online."
+                            .into(),
+                    );
+                }
+                self.status.set(Status::Done(now_ms()));
             }
-            s => Err(failed(s)),
+            Some(_) => coach.forget_code(),
+            None => {}
         }
+        state.set(fresh);
+        Ok(())
+    }
+}
+
+/// Encrypts `json` and stores it as the cloud copy.
+async fn upload(url: &str, code: &str, json: &str, salt: Option<String>) -> Result<(), Status> {
+    let sealed = promise_text(seal(code, json, salt))
+        .await
+        .map_err(|_| Status::Failed("This browser couldn't encrypt the backup.".into()))?;
+    let put = send("PUT", url, code, Some(&sealed))
+        .await
+        .map_err(|_| Status::Offline)?;
+    match put.status() {
+        200 | 204 => Ok(()),
+        s => Err(failed(s)),
     }
 }
 
