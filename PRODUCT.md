@@ -54,7 +54,7 @@ User-stated, binding for the redesign:
 - Thaw UI was considered and rejected.
 - The app should look like a modern personal-trainer app.
 
-Name: "Gym Trainer".
+Name: "Next Set".
 
 ## Evidence on Hand
 

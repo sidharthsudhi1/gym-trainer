@@ -1,4 +1,4 @@
-# Gym Trainer
+# Next Set
 
 An offline-first workout app (PWA) written in Rust. It builds a weekly training plan from the research on muscle growth and strength, logs your sets with a rest timer, and tracks weekly volume per muscle. No account and no running cost: your data stays on your phone, with an optional encrypted backup through your own coach server.
 

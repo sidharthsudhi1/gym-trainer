@@ -1,7 +1,7 @@
 // Offline support. Opens instantly from cache, then refreshes in the background.
 // A new build is cached in full before it replaces the old one, so the app
 // never ends up half-updated when the gym has no signal.
-const CACHE = 'gym-trainer-v1';
+const CACHE = 'gym-trainer-v2';
 const SCOPE = self.registration.scope;
 
 async function refresh() {

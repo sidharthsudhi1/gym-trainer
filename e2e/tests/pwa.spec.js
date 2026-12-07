@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { test, expect, open, tab, makePlan, stored } from './helpers.js';
 
-const CACHE = 'gym-trainer-v1';
+const CACHE = 'gym-trainer-v2';
 const UPDATE_PORT = { chromium: 4175, webkit: 4176 };
 const pngSize = (buf) => [buf.readUInt32BE(16), buf.readUInt32BE(20)];
 
@@ -26,8 +26,8 @@ test('manifest and icons are valid', async ({ page, request }) => {
   await open(page);
   const manifestUrl = new URL(await page.locator('link[rel=manifest]').getAttribute('href'), page.url()).href;
   const manifest = await (await request.get(manifestUrl)).json();
-  expect(manifest).toMatchObject({ name: 'Gym Trainer', display: 'standalone', start_url: './', scope: './' });
-  expect(manifest.icons.map((i) => i.sizes).sort()).toEqual(['192x192', '512x512']);
+  expect(manifest).toMatchObject({ name: 'Next Set', display: 'standalone', start_url: './', scope: './' });
+  expect(manifest.icons.map((i) => `${i.sizes} ${i.purpose}`).sort()).toEqual(['192x192 any', '512x512 any', '512x512 maskable']);
   for (const icon of manifest.icons) {
     const res = await request.get(new URL(icon.src, manifestUrl).href);
     expect(res.ok()).toBe(true);

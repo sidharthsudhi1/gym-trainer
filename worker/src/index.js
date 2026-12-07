@@ -1,4 +1,4 @@
-// Gym Trainer coach proxy. Holds the DeepInfra key so it never reaches the
+// Next Set coach proxy. Holds the DeepInfra key so it never reaches the
 // browser, checks every caller, and streams back a short, capped answer.
 // Also keeps the coach's notes up to date (/memory) and stores the app's
 // encrypted backup (/sync). The backup is encrypted on the phone with a key
@@ -24,7 +24,7 @@ export const TASKS = {
 };
 
 export const SYSTEM = [
-  'You are the coach inside Gym Trainer, an evidence-based strength training app.',
+  'You are the coach inside Next Set, an evidence-based strength training app.',
   '- Use only the athlete data below. If something is missing, say so instead of guessing.',
   "- The app's rules and progression targets come from research. Explain and support them. Never prescribe " +
     'sets, reps, weights, rest or effort yourself: the app sets them by its rules.',

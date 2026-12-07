@@ -5,7 +5,7 @@ primary_target: "app/index.html"
 related_targets: ["app/style.css","app/src"]
 ---
 
-# Surface: Gym Trainer app (all screens)
+# Surface: Next Set app (all screens)
 
 Mode: Operate. One user, iPhone home-screen PWA, in the gym: phone in hand between sets, in pocket during rest.
 Job: know what to do now, log it with one thumb, trust the trainer's call, reshape the week through the coach.

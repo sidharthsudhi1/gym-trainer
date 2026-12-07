@@ -1,5 +1,5 @@
 ---
-name: Gym Trainer
+name: Next Set
 description: A solo digital trainer for the gym floor. Near-black ground, one white start-number Tag per screen, Hevy blue for what you can act on.
 colors:
   ground: "#0a0a0a"
@@ -209,7 +209,7 @@ components:
     padding: "8px 12px"
 ---
 
-# Design System: Gym Trainer
+# Design System: Next Set
 
 ## Overview
 
@@ -270,7 +270,7 @@ A near-black, almost colourless world with one light object and one blue voice.
 - **Numeral display** (`numeral-display`): the Tag's headline number. The workout Tag sets it at 52px so the exercise cards keep room; units inside it drop to 0.4em, uppercase.
 - **Numeral headline / title / inline** (`numeral-headline`, `numeral-title`, `numeral-inline`): Progress stats (32px), record tiles and bodyweight (28–36px), workout stats and the rest bar countdown (20–24px), and "was → now" set changes (19px).
 - **Tag label** (`tag-label`, uppercase): the line above the Tag's number (session name, REST, GO, block name).
-- **Wordmark** (`wordmark`, uppercase): "GYM TRAINER" in the header, and the week strip's M–S letters at 15px.
+- **Wordmark** (`wordmark`, uppercase): "NEXT SET" in the header, and the week strip's M–S letters at 15px.
 - **Headline** (`headline`): workout title, sheet titles, the finish summary.
 - **Title** (`title`): section heads above lists, exercise names, session names.
 - **Body** (`body`) and **Body small** (`body-small`): copy, meta lines, notes, coach text.
@@ -312,6 +312,10 @@ The start number. A Tag White block with black ink: an uppercase Tag label, a hu
 - **Finish:** the best new record, otherwise the session's volume in kg. The week strip and next session stay hidden until Done, so the record is the only Tag.
 - **Program:** the block week ("1 of 6"); first run: "Your plan" days.
 - **Progress:** a lift's estimated max on its page; bodyweight on Body.
+
+### App icon
+The Tag again, as the logo: a Tag White landscape block (about 1.37:1, small radius) on a full-bleed ground square, reading "01" in black Barlow Condensed 800. You are the only athlete, so you wear number one. Black and white only; no blue, because blue means something you can act on. The numerals are font outlines, so the SVGs need no font.
+- **Files:** `app/icons/icon.svg` (iOS and "any", Tag at 75% of the width), `icon-maskable.svg` (Tag inside Android's 40% safe circle) and `favicon.svg` (Tag nearly filling a 6px-rounded square so "01" reads at 16px). The PNGs are rendered from these SVGs; change the SVG, then render the PNGs again.
 
 ### Buttons
 - **Shape:** 12px radius, 44px minimum height (36px small), press scales to 0.97.
