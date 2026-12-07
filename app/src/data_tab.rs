@@ -1,11 +1,12 @@
-//! Settings: encrypted cloud backup, the coach's notes, backup files and
-//! storage status.
+//! Settings: encrypted cloud backup, the coach's notes, backup files,
+//! storage status and reset.
 
 use crate::coach::{Coach, configured, endpoint};
 use crate::coach_tab::CodeForm;
 use crate::icons::{Icon, Svg};
 use crate::sync::{Status, Sync};
-use crate::{Persisted, fmt_date, fmt_when, now_ms, storage};
+use crate::workout_tab::Summary;
+use crate::{Persisted, RestTimer, Tab, fmt_date, fmt_when, now_ms, storage};
 use engine::data::AppData;
 use leptos::prelude::*;
 
@@ -130,6 +131,92 @@ fn CoachNotes() -> impl IntoView {
     }
 }
 
+#[component]
+fn Reset() -> impl IntoView {
+    let state = expect_context::<RwSignal<AppData>>();
+    let coach = expect_context::<Coach>();
+    let sync = expect_context::<Sync>();
+    let tab = expect_context::<RwSignal<Tab>>();
+    let summary = expect_context::<RwSignal<Option<Summary>>>();
+    let timer = expect_context::<RestTimer>();
+    let asking = RwSignal::new(false);
+    let cloud = RwSignal::new(true);
+    let busy = RwSignal::new(false);
+    let message = RwSignal::new(String::new());
+    let has_cloud = move || coach.code.with(Option::is_some) && endpoint("/sync").is_some();
+
+    let delete = move |_| {
+        busy.set(true);
+        message.set(String::new());
+        let cloud = has_cloud() && cloud.get_untracked();
+        leptos::task::spawn_local(async move {
+            match sync.reset(state, coach, cloud).await {
+                Ok(()) => {
+                    timer.stop();
+                    summary.set(None);
+                    tab.set(Tab::Program);
+                    asking.set(false);
+                    message
+                        .set("Everything is deleted. Make a new plan in the Program tab.".into());
+                }
+                Err(why) => message.set(why),
+            }
+            busy.set(false);
+        });
+    };
+
+    view! {
+        <section class="card">
+            <h2 class="card-title">
+                <Svg icon=Icon::Trash />
+                "Reset"
+            </h2>
+            <p class="muted">
+                "Delete your plan, workouts, measurements, coach notes and chat, and start again from the first screen."
+            </p>
+            <button class="danger" on:click=move |_| asking.set(true)>
+                "Reset all data"
+            </button>
+            <Show when=move || asking.get()>
+                <div class="warn">
+                    <p>
+                        <strong>"This can't be undone."</strong>
+                        " Export a backup file first if you might want any of it."
+                    </p>
+                    <Show when=has_cloud>
+                        <label class="check">
+                            <input
+                                type="checkbox"
+                                prop:checked=move || cloud.get()
+                                on:change:target=move |ev| cloud.set(ev.target().checked())
+                            />
+                            "Also delete the cloud backup"
+                        </label>
+                        <p>
+                            {move || {
+                                if cloud.get() {
+                                    "Your access code stays, so the coach and cloud backup carry on from the fresh start."
+                                } else {
+                                    "The cloud copy stays. This phone forgets your access code, so the coach and cloud backup are off until you enter it again, and that brings the old data back."
+                                }
+                            }}
+                        </p>
+                    </Show>
+                    <div class="row">
+                        <button class="danger" disabled=move || busy.get() on:click=delete>
+                            {move || if busy.get() { "Deleting…" } else { "Delete everything" }}
+                        </button>
+                        <button on:click=move |_| asking.set(false)>"Cancel"</button>
+                    </div>
+                </div>
+            </Show>
+            <p class="msg" role="status">
+                {move || message.get()}
+            </p>
+        </section>
+    }
+}
+
 /// Backups older than this get an amber reminder.
 const STALE_MS: i64 = 14 * 24 * 60 * 60 * 1000;
 
@@ -240,5 +327,6 @@ pub fn DataTab() -> impl IntoView {
                 }}
             </p>
         </section>
+        <Reset />
     }
 }
