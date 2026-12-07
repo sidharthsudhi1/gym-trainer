@@ -1,5 +1,5 @@
 import AxeBuilder from '@axe-core/playwright';
-import { test, expect, open, tab, settings, makePlan, stored, seed, startSession, logSet, DAY } from './helpers.js';
+import { test, expect, open, tab, settings, makePlan, stored, seed, startSession, logSet, stubDemos, DAY } from './helpers.js';
 
 /** Waits for running animations to end (infinite ones, like the shimmer, are skipped).
     One cancelled because its element left the page counts as ended. */
@@ -31,6 +31,7 @@ test.describe('accessibility (Chromium)', () => {
     test(`no WCAG 2.1 AA violations in ${scheme} mode`, async ({ page }) => {
       await page.emulateMedia({ colorScheme: scheme });
       await page.clock.install();
+      await stubDemos(page);
       await open(page);
       await makePlan(page, { days: 2, minutes: 45 });
       const found = [];
@@ -75,8 +76,12 @@ test.describe('accessibility (Chromium)', () => {
       await page.getByRole('button', { name: /^Options for/ }).first().click();
       await scan('exercise options sheet');
       await page.getByRole('dialog', { name: 'Exercise options' }).getByRole('button', { name: 'Close' }).click();
-      await page.locator('summary', { hasText: 'How to do it' }).first().click();
-      await scan('form cues');
+      await page.locator('summary', { hasText: 'Why these numbers?' }).click();
+      await page.getByRole('button', { name: 'How to do it' }).click();
+      await scan('how-to sheet');
+      await page.getByRole('dialog', { name: 'How to do it' }).getByRole('button', { name: 'Close' }).click();
+      await page.locator('main section.ex-card.folded button.ex-line').first().click();
+      await scan('workout, second exercise open');
       await page.getByRole('button', { name: 'Minimise workout' }).click();
       await scan('workout minimised');
       await page.locator('.wk-mini').click();
@@ -217,11 +222,18 @@ test.describe('performance (Chromium, phone-speed CPU)', () => {
 });
 
 test.describe('motion', () => {
-  /** Ticks every set in the session, so the workout is complete. */
+  /** Ticks every set in the session, so the workout is complete. Only the
+   *  open exercise shows its sets; ticking its last one opens the next. */
   async function finishAll(page) {
-    const rows = await page.getByRole('button', { name: 'Mark set done' }).count();
-    for (let i = 0; i < rows; i++) await logSet(page, i, { kg: 20, reps: 10 });
-    return rows;
+    let rows = 0;
+    for (;;) {
+      const next = await page
+        .getByRole('button', { name: 'Mark set done' })
+        .evaluateAll((els) => els.findIndex((el) => el.getAttribute('aria-pressed') === 'false'));
+      if (next < 0) return rows;
+      await logSet(page, next, { kg: 20, reps: 10 });
+      rows++;
+    }
   }
 
   test('a finished workout gets a shimmer and confetti that screen readers skip', async ({ page }) => {

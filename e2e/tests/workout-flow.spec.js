@@ -1,4 +1,4 @@
-import { test, expect, open, tab, resume, makePlan, startSession, logSet, stored } from './helpers.js';
+import { test, expect, open, tab, resume, makePlan, startSession, logSet, stored, stubDemos } from './helpers.js';
 
 const exercises = async (page) => (await stored(page)).active.exercises;
 const card = (page, i = 0) => page.locator('main section.ex-card').nth(i);
@@ -64,10 +64,10 @@ test('a warm-up set gets a W, keeps the numbering for working sets, and adds no 
   await expect(card(page).locator('.set .n')).toHaveText(['W', '1', '2']);
   await expect(page.locator('section.wk-tag .tag-sub')).toHaveText('Set 1 of 3 · Warm-up');
   await logSet(page, 0, { kg: 40, reps: 10 });
-  await expect(page.locator('.wk-stats')).toContainText('0 kg');
   await logSet(page, 1, { kg: 60, reps: 8 });
-  await expect(page.locator('.wk-stats')).toContainText('480 kg');
   expect((await exercises(page))[0].sets.map((s) => s.kind ?? 'normal')).toEqual(['warmup', 'normal', 'normal']);
+  await page.getByRole('button', { name: 'Finish workout' }).click();
+  await expect(page.locator('section.summary .tag-num')).toHaveText('480 kg');
 });
 
 test('a set can be swiped away, or deleted from its menu', async ({ page }) => {
@@ -150,10 +150,13 @@ test('notes, moving and removing an exercise', async ({ page }) => {
   await sheet.getByRole('button', { name: 'Move down' }).click();
   await expect(page.locator('main section.ex-card h3').nth(0)).toHaveText(first[1]);
   await expect(page.locator('main section.ex-card h3').nth(1)).toHaveText(first[0]);
-  // The note moved with its exercise.
+  // The note moved with its exercise, which stays the open one.
+  await expect(card(page, 1)).toHaveClass(/current/);
   await expect(card(page, 1).locator('.ex-note')).toHaveText('Seat on 4, wide grip');
 
   const count = await page.locator('main section.ex-card').count();
+  await card(page, 0).locator('button.ex-line').click();
+  await expect(card(page, 0)).toHaveClass(/current/);
   await page.getByRole('button', { name: `Options for ${first[1]}` }).click();
   await sheet.getByRole('button', { name: 'Remove from this workout' }).click();
   await expect(page.locator('main section.ex-card')).toHaveCount(count);
@@ -162,17 +165,22 @@ test('notes, moving and removing an exercise', async ({ page }) => {
   expect(await names()).toEqual([first[0]]);
 });
 
-test('form cues fold open with a demo link', async ({ page }) => {
+test('a first-time lift shows every form cue; How to do it adds muscles, joints and a demo', async ({ page }) => {
+  await stubDemos(page);
   await open(page);
   await makePlan(page);
   await startSession(page, 'Upper A');
-  const cues = card(page).locator('details.cues');
-  await cues.locator('summary').click();
-  await expect(cues.locator('li')).toHaveCount(3);
-  await expect(cues.locator('li').first()).toContainText('shoulder blades');
-  const demo = cues.getByRole('link', { name: 'Watch a demo' });
-  await expect(demo).toHaveAttribute('href', /^https:\/\/www\.youtube\.com\/results\?search_query=Bench%20Press%20exercise%20form$/);
-  await expect(demo).toHaveAttribute('target', '_blank');
+  await expect(card(page).locator('.cue-list li')).toHaveCount(3);
+  await page.getByRole('button', { name: 'How to do it' }).click();
+  const how = page.getByRole('dialog', { name: 'How to do it' });
+  await expect(how.locator('li')).toHaveCount(3);
+  await expect(how.locator('li').first()).toContainText('shoulder blades');
+  await expect(how.locator('.how-facts')).toContainText('Chest');
+  // The chosen demo plays inside the app, and stops when the sheet closes.
+  const video = how.locator('iframe[title="Bench Press demo"]');
+  await expect(video).toHaveAttribute('src', 'https://www.youtube-nocookie.com/embed/gMgvBspQ9lk?playsinline=1&rel=0');
+  await how.getByRole('button', { name: 'Close' }).click();
+  await expect(video).toHaveCount(0);
 });
 
 test('the screen stays awake during a workout and may sleep after it', async ({ page }) => {

@@ -331,7 +331,7 @@
       },
       "numeral-title": {
         "displayName": "Numeral Title",
-        "purpose": "Workout stats and rest bar countdown."
+        "purpose": "Rest bar countdown."
       },
       "numeral-inline": {
         "displayName": "Numeral Inline",
@@ -359,7 +359,7 @@
       },
       "body-small": {
         "displayName": "Body Small",
-        "purpose": "Meta lines, notes, target notes."
+        "purpose": "Meta lines and notes."
       },
       "label": {
         "displayName": "Label",
@@ -367,7 +367,7 @@
       },
       "stat-key": {
         "displayName": "Stat Key",
-        "purpose": "Uppercase muted key directly above a workout stat value; not a section heading."
+        "purpose": "Uppercase muted key directly above a Progress stat value; not a section heading."
       }
     },
     "shadows": [

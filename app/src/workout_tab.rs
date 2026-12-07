@@ -8,9 +8,10 @@ use crate::icons::{Icon, Svg};
 use crate::sheet::Sheet;
 use crate::{RestTimer, Tab, WorkoutOpen, fmt_clock, local_week, now_ms, scroll_to_top};
 use engine::block::{DELOAD_ADVICE, deload_dose, deload_kg};
-use engine::catalog::{Exercise, alternatives, exercise};
+use engine::catalog::{Exercise, alternatives, exercise, strains};
 use engine::cues::cues;
 use engine::data::AppData;
+use engine::demos::demo;
 use engine::log::{
     Feel, Readiness, SetKind, SetLog, WorkoutLog, e1rm, fmt_kg, last_sets, personal_records,
     sets_done, volume_kg,
@@ -571,7 +572,14 @@ struct Menus {
     set_open: RwSignal<bool>,
     exercise: RwSignal<Option<usize>>,
     exercise_open: RwSignal<bool>,
+    how: RwSignal<Option<usize>>,
+    how_open: RwSignal<bool>,
 }
+
+/// The exercise the user chose by tapping it or ticking one of its sets.
+/// `None` follows the session order.
+#[derive(Clone, Copy)]
+struct Focus(RwSignal<Option<usize>>);
 
 #[component]
 pub fn ActiveWorkout() -> impl IntoView {
@@ -585,8 +593,12 @@ pub fn ActiveWorkout() -> impl IntoView {
         set_open: RwSignal::new(false),
         exercise: RwSignal::new(None),
         exercise_open: RwSignal::new(false),
+        how: RwSignal::new(None),
+        how_open: RwSignal::new(false),
     };
     provide_context(menus);
+    let focus = Focus(RwSignal::new(None));
+    provide_context(focus);
     // Rebuild the cards only when exercises or set counts change, never while
     // typing: rebuilding an input would close the phone keyboard.
     let shape = Memo::new(move |_| {
@@ -602,26 +614,40 @@ pub fn ActiveWorkout() -> impl IntoView {
                 .unwrap_or_default()
         })
     });
-    // Completed sets, all sets, and kg moved so far.
+    // Completed sets and all sets.
     let progress = Memo::new(move |_| {
         state.with(|d| {
             d.active
                 .as_ref()
-                .map_or((0, 0, 0.0), |w| (sets_done(w), total_sets(w), volume_kg(w)))
+                .map_or((0, 0), |w| (sets_done(w), total_sets(w)))
         })
     });
-    // The set to do next: the first one not ticked.
+    // The set to do next: the first one not ticked in the chosen exercise,
+    // otherwise the first one not ticked in session order.
     let next_set = Memo::new(move |_| {
+        let chosen = focus.0.get();
         state.with(|d| {
-            d.active.as_ref().and_then(|w| {
+            let w = d.active.as_ref()?;
+            let undone = |ei: usize| {
                 w.exercises
-                    .iter()
-                    .enumerate()
-                    .find_map(|(ei, e)| e.sets.iter().position(|s| !s.done).map(|si| (ei, si)))
-            })
+                    .get(ei)
+                    .and_then(|e| e.sets.iter().position(|s| !s.done))
+                    .map(|si| (ei, si))
+            };
+            chosen
+                .and_then(undone)
+                .or_else(|| (0..w.exercises.len()).find_map(undone))
         })
     });
-    let current = Memo::new(move |_| next_set.get().map(|(ei, _)| ei));
+    // The one exercise shown open: the chosen one, even when finished, so a
+    // done set can be corrected; otherwise the one the next set belongs to.
+    let open_ex = Memo::new(move |_| focus.0.get().or_else(|| next_set.get().map(|(ei, _)| ei)));
+    // Bring the open exercise into view under the Tag whenever it changes,
+    // and on resuming the workout.
+    Effect::new(move |_| {
+        let Some(ei) = open_ex.get() else { return };
+        request_animation_frame(move || scroll_to_exercise(ei));
+    });
     let title = move || {
         state.with(|d| {
             d.active
@@ -656,7 +682,7 @@ pub fn ActiveWorkout() -> impl IntoView {
         }
     };
     let all_done = move || {
-        let (done, total, _) = progress.get();
+        let (done, total) = progress.get();
         total > 0 && done == total
     };
 
@@ -713,43 +739,40 @@ pub fn ActiveWorkout() -> impl IntoView {
                         <Svg icon=Icon::ChevronDown />
                     </button>
                     <h2 class="page">{title}</h2>
+                    <span class="wk-time" role="timer" aria-label="Time">
+                        {elapsed}
+                    </span>
                 </header>
                 <WorkoutTag next_set />
-                <div class="wk-bar" aria-hidden="true">
+                <div
+                    class="wk-bar"
+                    role="progressbar"
+                    aria-label="Sets done"
+                    aria-valuemin="0"
+                    aria-valuemax=move || progress.get().1
+                    aria-valuenow=move || progress.get().0
+                    aria-valuetext=move || {
+                        let (done, total) = progress.get();
+                        format!("{done} of {total} sets")
+                    }
+                >
                     <span style:transform=move || {
-                        let (done, total, _) = progress.get();
+                        let (done, total) = progress.get();
                         format!("scaleX({:.3})", if total == 0 { 0.0 } else { done as f64 / total as f64 })
                     }></span>
                 </div>
             </div>
-            <div class="wk-stats">
-                <div>
-                    <span class="k">"Time"</span>
-                    <span class="v">{elapsed}</span>
-                </div>
-                <div>
-                    <span class="k">"Sets"</span>
-                    <span class="v">
-                        {move || {
-                            let (done, total, _) = progress.get();
-                            format!("{done}/{total}")
-                        }}
-                    </span>
-                </div>
-                <div>
-                    <span class="k">"Volume"</span>
-                    <span class="v">{move || format!("{} kg", fmt_int(progress.get().2.round() as i64))}</span>
-                </div>
-            </div>
             {advice.map(|a| view! { <p class="advice">{a}</p> })}
-            {move || {
-                shape
-                    .get()
-                    .into_iter()
-                    .enumerate()
-                    .map(|(ei, (_, n))| view! { <ExerciseCard ei n current /> })
-                    .collect_view()
-            }}
+            <div class="ex-list">
+                {move || {
+                    shape
+                        .get()
+                        .into_iter()
+                        .enumerate()
+                        .map(|(ei, (_, n))| view! { <ExerciseCard ei n open_ex /> })
+                        .collect_view()
+                }}
+            </div>
             <div class="actions">
                 <button class="primary" class:shimmer=all_done on:click=finish>
                     "Finish workout"
@@ -768,6 +791,9 @@ pub fn ActiveWorkout() -> impl IntoView {
             </Sheet>
             <Sheet open=menus.exercise_open title="Exercise options">
                 <ExerciseMenu />
+            </Sheet>
+            <Sheet open=menus.how_open title="How to do it">
+                <HowTo />
             </Sheet>
         </main>
     }
@@ -810,6 +836,39 @@ fn WorkoutTag(next_set: Memo<Option<(usize, usize)>>) -> impl IntoView {
             ))
         })
     });
+    // Why each exercise's target, worked out once per change of exercises:
+    // the history behind it doesn't change during a workout.
+    let ids = Memo::new(move |_| {
+        state.with(|d| {
+            d.active.as_ref().map_or_else(Vec::new, |w| {
+                w.exercises
+                    .iter()
+                    .map(|e| e.planned.exercise_id.clone())
+                    .collect::<Vec<_>>()
+            })
+        })
+    });
+    let reasons = Memo::new(move |_| {
+        ids.track();
+        state.with_untracked(|d| {
+            d.active.as_ref().map_or_else(Vec::new, |w| {
+                w.exercises
+                    .iter()
+                    .map(|e| {
+                        if w.deload {
+                            "Deload week: lighter, so fatigue drops.".to_string()
+                        } else {
+                            next_target(&e.planned, &d.logs).reason(&e.planned)
+                        }
+                    })
+                    .collect()
+            })
+        })
+    });
+    let why = move || {
+        let (ei, _) = next_set.get()?;
+        reasons.with(|r| r.get(ei).cloned())
+    };
     let shows = Memo::new(move |_| match timer.left_ms() {
         Some(ms) if ms > 0.0 => Shows::Rest((ms / 1000.0).ceil() as i64),
         Some(_) => Shows::Go,
@@ -899,17 +958,31 @@ fn WorkoutTag(next_set: Memo<Option<(usize, usize)>>) -> impl IntoView {
                 {big}
             </p>
             <p class="tag-sub">{sub}</p>
-            <Show when=resting>
-                <div class="tag-actions">
-                    <button on:click=move |_| timer.adjust(-15)>
-                        "−15 s"
-                    </button>
-                    <button on:click=move |_| timer.adjust(15)>
-                        "+15 s"
-                    </button>
-                    <button on:click=move |_| timer.stop()>"Skip rest"</button>
-                </div>
-            </Show>
+            // One fixed-height row, so the Tag never changes size and the
+            // list under it never jumps: the reason on a set, the rest
+            // controls while resting.
+            <div class="tag-row">
+                <Show
+                    when=resting
+                    fallback=move || {
+                        view! {
+                            <p class="tag-why">
+                                {move || (shows.get() != Shows::Done).then(why).flatten()}
+                            </p>
+                        }
+                    }
+                >
+                    <div class="tag-actions">
+                        <button on:click=move |_| timer.adjust(-15)>
+                            "−15 s"
+                        </button>
+                        <button on:click=move |_| timer.adjust(15)>
+                            "+15 s"
+                        </button>
+                        <button on:click=move |_| timer.stop()>"Skip rest"</button>
+                    </div>
+                </Show>
+            </div>
             <p class="sr-only" aria-live="polite">
                 {announce}
             </p>
@@ -917,17 +990,141 @@ fn WorkoutTag(next_set: Memo<Option<(usize, usize)>>) -> impl IntoView {
     }
 }
 
-/// A demo search for the exercise. Opens outside the app.
-fn demo_url(name: &str) -> String {
-    let query: String = js_sys::encode_uri_component(&format!("{name} exercise form")).into();
-    format!("https://www.youtube.com/results?search_query={query}")
+/// Scrolls an exercise's card to just under the sticky Tag.
+fn scroll_to_exercise(ei: usize) {
+    let doc = document();
+    let (Some(card), Some(sticky)) = (
+        doc.get_element_by_id(&format!("ex-{ei}")),
+        doc.query_selector(".wk-sticky").ok().flatten(),
+    ) else {
+        return;
+    };
+    let top = card.get_bounding_client_rect().top() + window().scroll_y().unwrap_or(0.0)
+        - sticky.get_bounding_client_rect().height()
+        - 8.0;
+    let options = web_sys::ScrollToOptions::new();
+    options.set_top(top.max(0.0));
+    options.set_behavior(if fx::reduced_motion() {
+        web_sys::ScrollBehavior::Instant
+    } else {
+        web_sys::ScrollBehavior::Smooth
+    });
+    window().scroll_to_with_scroll_to_options(&options);
 }
 
+/// The folded line for an exercise: "3 sets · 62.5 kg × 10" (the heaviest
+/// done) once finished, "1 of 3 · next 62.5 kg × 10" part way, or the plan.
+fn folded_summary(e: &engine::log::ExerciseLog) -> (String, bool) {
+    let total = e.sets.len();
+    let done: Vec<&SetLog> = e.sets.iter().filter(|s| s.done).collect();
+    let dose_of = |s: &SetLog| {
+        if s.reps == 0 && s.weight_kg <= 0.0 {
+            format!("{}–{} reps", e.planned.rep_min, e.planned.rep_max)
+        } else {
+            dose(s.weight_kg, s.reps)
+        }
+    };
+    if total > 0 && done.len() == total {
+        let best = done.iter().max_by(|a, b| {
+            a.weight_kg
+                .total_cmp(&b.weight_kg)
+                .then(a.reps.cmp(&b.reps))
+        });
+        let sets = if total == 1 {
+            "1 set".to_string()
+        } else {
+            format!("{total} sets")
+        };
+        let text = best.map_or(sets.clone(), |s| format!("{sets} · {}", dose_of(s)));
+        return (text, true);
+    }
+    let next = e
+        .sets
+        .iter()
+        .find(|s| !s.done)
+        .map(dose_of)
+        .unwrap_or_default();
+    if done.is_empty() {
+        let sets = if total == 1 {
+            "1 set".to_string()
+        } else {
+            format!("{total} sets")
+        };
+        (format!("{sets} · {next}"), false)
+    } else {
+        (format!("{} of {total} · next {next}", done.len()), false)
+    }
+}
+
+/// One exercise. Only the open one shows its sets; the others fold to a line
+/// that opens them when tapped.
 #[component]
-fn ExerciseCard(ei: usize, n: usize, current: Memo<Option<usize>>) -> impl IntoView {
+fn ExerciseCard(ei: usize, n: usize, open_ex: Memo<Option<usize>>) -> impl IntoView {
+    let state = expect_context::<RwSignal<AppData>>();
+    let focus = expect_context::<Focus>();
+    let is_open = Memo::new(move |_| open_ex.get() == Some(ei));
+    let name = state.with_untracked(|d| {
+        d.active
+            .as_ref()
+            .and_then(|w| w.exercises.get(ei))
+            .map_or("Unknown exercise", |e| {
+                exercise_name(&e.planned.exercise_id)
+            })
+    });
+    let folded = Memo::new(move |_| {
+        state.with(|d| {
+            d.active
+                .as_ref()
+                .and_then(|w| w.exercises.get(ei))
+                .map(folded_summary)
+                .unwrap_or_default()
+        })
+    });
+    let complete = move || folded.with(|f| f.1);
+    view! {
+        <section
+            class="card ex-card"
+            id=format!("ex-{ei}")
+            class:current=is_open
+            class:folded=move || !is_open.get()
+            class:complete=complete
+        >
+            {move || {
+                if is_open.get() {
+                    view! { <OpenExercise ei n /> }.into_any()
+                } else {
+                    view! {
+                        <div class="ex-line-text">
+                            <h3>{name}</h3>
+                            <span class="ex-line-sum">{move || folded.get().0}</span>
+                        </div>
+                        <Show when=complete>
+                            <span class="ex-line-done" aria-hidden="true">
+                                <Svg icon=Icon::Check />
+                            </span>
+                        </Show>
+                        <button
+                            class="ex-line"
+                            aria-label=move || {
+                                let (text, done) = folded.get();
+                                format!("{name}: {text}{}", if done { ", done" } else { "" })
+                            }
+                            on:click=move |_| focus.0.set(Some(ei))
+                        ></button>
+                    }
+                    .into_any()
+                }
+            }}
+        </section>
+    }
+}
+
+/// The open exercise: its sets, one form cue, and why these numbers.
+#[component]
+fn OpenExercise(ei: usize, n: usize) -> impl IntoView {
     let state = expect_context::<RwSignal<AppData>>();
     let menus = expect_context::<Menus>();
-    let (planned, previous, aim) = state.with_untracked(|d| {
+    let (planned, previous, first_time) = state.with_untracked(|d| {
         let planned = d
             .active
             .as_ref()
@@ -948,10 +1145,10 @@ fn ExerciseCard(ei: usize, n: usize, current: Memo<Option<usize>>) -> impl IntoV
                     .collect::<Vec<_>>()
             })
             .unwrap_or_default();
-        let aim = planned
+        let first_time = planned
             .as_ref()
-            .map(|p| next_target(p, &d.logs).describe(p));
-        (planned, previous, aim)
+            .is_some_and(|p| next_target(p, &d.logs).step == Step::Start);
+        (planned, previous, first_time)
     });
     let Some(planned) = planned else {
         return ().into_any();
@@ -959,9 +1156,9 @@ fn ExerciseCard(ei: usize, n: usize, current: Memo<Option<usize>>) -> impl IntoV
 
     let ex = exercise(&planned.exercise_id);
     let name = ex.map_or("Unknown exercise", |e| e.name);
-    let muscle = ex.map(|e| view! { <span class="chip muscle">{e.primary.name()}</span> });
-    let target = format!(
-        "{} × {}–{} reps · RIR {}–{} · rest {}",
+    let muscle = ex.map(|e| view! { <span class="ex-muscle">{e.primary.name()}</span> });
+    let why = format!(
+        "{} sets of {}–{} reps. Stop each set with {}–{} reps left, meaning you could still have done that many more. Rest {} between sets.",
         planned.sets,
         planned.rep_min,
         planned.rep_max,
@@ -970,18 +1167,16 @@ fn ExerciseCard(ei: usize, n: usize, current: Memo<Option<usize>>) -> impl IntoV
         fmt_rest(planned.rest_s)
     );
     let how = cues(&planned.exercise_id);
-    let how = (!how.is_empty()).then(|| {
-        let items = how.iter().map(|c| view! { <li>{*c}</li> }).collect_view();
-        view! {
-            <details class="cues">
-                <summary>"How to do it"</summary>
-                <ul>{items}</ul>
-                <a href=demo_url(name) target="_blank" rel="noopener noreferrer">
-                    "Watch a demo"
-                </a>
-            </details>
-        }
-    });
+    // A lift never done before shows every cue; after that, the first one.
+    let cue = if first_time {
+        (!how.is_empty()).then(|| {
+            let items = how.iter().map(|c| view! { <li>{*c}</li> }).collect_view();
+            view! { <ul class="cue-list">{items}</ul> }.into_any()
+        })
+    } else {
+        how.first()
+            .map(|c| view! { <p class="cue">{*c}</p> }.into_any())
+    };
     let rep_hint = format!("{}–{}", planned.rep_min, planned.rep_max);
     let rir_hint = format!("{}–{}", planned.rir_min, planned.rir_max);
     let rest_s = planned.rest_s;
@@ -1004,10 +1199,6 @@ fn ExerciseCard(ei: usize, n: usize, current: Memo<Option<usize>>) -> impl IntoV
                 .filter(|n| !n.is_empty())
         })
     };
-    let complete = move || {
-        let (done, total) = count.get();
-        total > 0 && done == total
-    };
     let add_set = move |_| {
         state.update(|d| {
             if let Some(w) = d.active.as_mut() {
@@ -1017,54 +1208,132 @@ fn ExerciseCard(ei: usize, n: usize, current: Memo<Option<usize>>) -> impl IntoV
     };
 
     view! {
-        <section class="card ex-card" class:current=move || current.get() == Some(ei) class:complete=complete>
-            <div class="ex-head">
-                <div class="ex-title">
-                    <h3>{name}</h3>
-                    {muscle}
-                </div>
-                <span class="count">
-                    {move || {
-                        let (done, total) = count.get();
-                        format!("{done}/{total}")
-                    }}
-                </span>
-                <button
-                    class="icon-btn"
-                    aria-label=format!("Options for {name}")
-                    aria-haspopup="dialog"
-                    on:click=move |_| {
-                        menus.exercise.set(Some(ei));
-                        menus.exercise_open.set(true);
-                    }
-                >
-                    <Svg icon=Icon::More />
-                </button>
+        <div class="ex-head">
+            <div class="ex-title">
+                <h3>{name}</h3>
+                {muscle}
             </div>
-            <p class="muted">{target}</p>
-            {move || note().map(|n| view! { <p class="ex-note">{n}</p> })}
-            {aim.map(|t| view! { <p class="target">{t}</p> })}
-            {how}
-            <div class="set head">
-                <span>"Set"</span>
-                <span>"Previous"</span>
-                <span>"kg"</span>
-                <span>"Reps"</span>
-                <span>"RIR"</span>
-                <span></span>
-            </div>
-            {(0..n)
-                .map(|si| {
-                    let prev = previous.get(si).cloned();
-                    view! { <SetRow ei si rest_s prev rep_hint=rep_hint.clone() rir_hint=rir_hint.clone() /> }
-                })
-                .collect_view()}
+            <span class="count">
+                {move || {
+                    let (done, total) = count.get();
+                    format!("{done}/{total}")
+                }}
+            </span>
+            <button
+                class="icon-btn"
+                aria-label=format!("Options for {name}")
+                aria-haspopup="dialog"
+                on:click=move |_| {
+                    menus.exercise.set(Some(ei));
+                    menus.exercise_open.set(true);
+                }
+            >
+                <Svg icon=Icon::More />
+            </button>
+        </div>
+        {move || note().map(|n| view! { <p class="ex-note">{n}</p> })}
+        <div class="ex-help">
+            {cue}
+            <button
+                class="link"
+                aria-haspopup="dialog"
+                on:click=move |_| {
+                    menus.how.set(Some(ei));
+                    menus.how_open.set(true);
+                }
+            >
+                "How to do it"
+            </button>
+        </div>
+        <div class="set head">
+            <span>"Set"</span>
+            <span>"Previous"</span>
+            <span>"kg"</span>
+            <span>"Reps"</span>
+            <span>"Left"</span>
+            <span></span>
+        </div>
+        {(0..n)
+            .map(|si| {
+                let prev = previous.get(si).cloned();
+                view! { <SetRow ei si rest_s prev rep_hint=rep_hint.clone() rir_hint=rir_hint.clone() /> }
+            })
+            .collect_view()}
+        <div class="ex-foot">
             <button class="small" on:click=add_set>
                 "+ Add set"
             </button>
-        </section>
+            <details class="why">
+                <summary>"Why these numbers?"</summary>
+                <p>{why}</p>
+            </details>
+        </div>
     }
     .into_any()
+}
+
+/// How to do an exercise: every form cue, the muscles it works, the joints
+/// it loads, and a demo.
+#[component]
+fn HowTo() -> impl IntoView {
+    let state = expect_context::<RwSignal<AppData>>();
+    let menus = expect_context::<Menus>();
+    move || {
+        let id = state.with_untracked(|d| {
+            let ei = menus.how.get()?;
+            d.active
+                .as_ref()?
+                .exercises
+                .get(ei)
+                .map(|e| e.planned.exercise_id.clone())
+        })?;
+        let ex = exercise(&id)?;
+        let steps = cues(&id)
+            .iter()
+            .map(|c| view! { <li>{*c}</li> })
+            .collect_view();
+        let works = std::iter::once(ex.primary)
+            .chain(ex.secondary.iter().copied())
+            .map(|m| m.name())
+            .collect::<Vec<_>>()
+            .join(", ");
+        let loads = strains(&id)
+            .iter()
+            .map(|j| j.name())
+            .collect::<Vec<_>>()
+            .join(", ");
+        // The player exists only while the sheet is open, so closing it
+        // stops the video.
+        let video = demo(&id).map(|v| {
+            let src = format!("https://www.youtube-nocookie.com/embed/{v}?playsinline=1&rel=0");
+            let title = format!("{} demo", ex.name);
+            view! {
+                <div class="how-video">
+                    <Show when=move || menus.how_open.get()>
+                        <iframe
+                            src=src.clone()
+                            title=title.clone()
+                            allow="encrypted-media; picture-in-picture; fullscreen"
+                            allowfullscreen=true
+                        ></iframe>
+                    </Show>
+                </div>
+            }
+        });
+        Some(view! {
+            <h3 class="how-name">{ex.name}</h3>
+            {video}
+            <ol class="how-steps">{steps}</ol>
+            <dl class="how-facts">
+                <dt>"Works"</dt>
+                <dd>{works}</dd>
+                {(!loads.is_empty()).then(|| view! {
+                    <dt>"Loads"</dt>
+                    <dd>{loads}</dd>
+                })}
+            </dl>
+        })
+    }
 }
 
 fn get_set(d: &AppData, ei: usize, si: usize) -> Option<&SetLog> {
@@ -1128,6 +1397,7 @@ fn SetRow(
     let state = expect_context::<RwSignal<AppData>>();
     let timer = expect_context::<RestTimer>();
     let menus = expect_context::<Menus>();
+    let focus = expect_context::<Focus>();
     let reps_input = NodeRef::<Input>::new();
     let initial = state
         .with_untracked(|d| get_set(d, ei, si).cloned())
@@ -1168,6 +1438,15 @@ fn SetRow(
         if needs_reps && let Some(input) = reps_input.get() {
             let _ = input.focus();
         }
+        // This exercise is the one in hand until its last set is ticked;
+        // then the next one in the session opens.
+        let finished = state.with_untracked(|d| {
+            d.active
+                .as_ref()
+                .and_then(|w| w.exercises.get(ei))
+                .is_some_and(|e| e.sets.iter().all(|s| s.done))
+        });
+        focus.0.set((!finished).then_some(ei));
     };
 
     // Swipe left to reveal Delete. A drag that starts mostly vertical is a scroll.
@@ -1267,7 +1546,7 @@ fn SetRow(
                 <input
                     type="text"
                     inputmode="decimal"
-                    placeholder="kg"
+                    placeholder=move || if done() { "–" } else { "kg" }
                     aria-label="Weight in kg"
                     value=weight_text
                     on:input:target=move |ev| {
@@ -1290,7 +1569,7 @@ fn SetRow(
                 <input
                     type="text"
                     inputmode="numeric"
-                    placeholder=rir_hint
+                    placeholder=move || if done() { "–".to_string() } else { rir_hint.clone() }
                     aria-label="Reps in reserve"
                     value=rir_text
                     on:input:target=move |ev| {
@@ -1361,6 +1640,7 @@ fn SetMenu() -> impl IntoView {
 fn ExerciseMenu() -> impl IntoView {
     let state = expect_context::<RwSignal<AppData>>();
     let menus = expect_context::<Menus>();
+    let focus = expect_context::<Focus>();
     let Some(ei) = menus.exercise.get_untracked() else {
         return ().into_any();
     };
@@ -1421,6 +1701,8 @@ fn ExerciseMenu() -> impl IntoView {
                 w.move_exercise(ei, to);
             }
         });
+        // Options belong to the open exercise, so it stays open as it moves.
+        focus.0.set(Some(to));
         close();
     };
     let confirm_remove = RwSignal::new(false);
@@ -1434,6 +1716,7 @@ fn ExerciseMenu() -> impl IntoView {
                 w.remove_exercise(ei);
             }
         });
+        focus.0.set(None);
         close();
     };
 

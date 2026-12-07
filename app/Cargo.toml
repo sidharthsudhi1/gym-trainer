@@ -15,6 +15,7 @@ wasm-bindgen-futures = "0.4.80"
 web-sys = { version = "0.3.107", features = [
     "Blob",
     "BlobPropertyBag",
+    "DomRect",
     "File",
     "FileList",
     "Element",
@@ -30,6 +31,8 @@ web-sys = { version = "0.3.107", features = [
     "Request",
     "RequestInit",
     "Response",
+    "ScrollBehavior",
+    "ScrollToOptions",
     "Storage",
     "StorageManager",
     "TextDecodeOptions",

@@ -46,6 +46,7 @@ test('Skip rest goes straight to the next set', async ({ page }) => {
 
 test('isolation exercises rest 90 s', async ({ page }) => {
   const lateral = page.locator('main section.card', { hasText: 'Dumbbell Lateral Raise' });
+  await lateral.locator('button.ex-line').click();
   await lateral.getByLabel('Reps', { exact: true }).first().fill('12');
   await lateral.getByRole('button', { name: 'Mark set done' }).first().click();
   await expect(big(page)).toHaveText('1:30');
