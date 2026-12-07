@@ -4,10 +4,10 @@
 
 use crate::block::DELOAD_ADVICE;
 use crate::body::{Measure, series};
-use crate::catalog::{Muscle, exercise};
-use crate::data::AppData;
+use crate::catalog::{Muscle, alternatives, exercise};
+use crate::data::{AppData, Week};
 use crate::log::{Feel, SetKind, WorkoutLog, exercise_history, fmt_kg, logged_exercise_ids};
-use crate::program::{Goal, PlannedExercise, fmt_rest};
+use crate::program::{Goal, PlannedExercise, Session, fmt_rest};
 use crate::progression::next_target;
 use crate::volume::{fmt_sets, logged_volume, sets};
 use std::fmt::Write;
@@ -60,6 +60,78 @@ fn feel(f: Feel) -> &'static str {
         Feel::Poor => "poor",
         Feel::Okay => "okay",
         Feel::Good => "good",
+    }
+}
+
+fn session_lines(out: &mut String, session: &Session, d: &AppData, label: &str) {
+    let _ = writeln!(out, "{}{label}:", session.name);
+    for pe in &session.exercises {
+        let target = next_target(pe, &d.logs).describe(pe);
+        let _ = writeln!(out, "- {}: {} [{target}]", name(&pe.exercise_id), dose(pe));
+    }
+}
+
+/// What is done and what is left this week, and the sessions if the coach
+/// changed them.
+fn this_week(out: &mut String, d: &AppData, week: Week, date: &dyn Fn(i64) -> String) {
+    out.push_str("\n## This week (since Monday)\n");
+    let done: Vec<String> = d
+        .logs
+        .iter()
+        .filter(|w| w.started_ms >= week.start_ms)
+        .map(|w| format!("{} ({})", w.session_name, date(w.started_ms)))
+        .collect();
+    if done.is_empty() {
+        out.push_str("Done: nothing yet.\n");
+    } else {
+        let _ = writeln!(out, "Done: {}.", done.join(", "));
+    }
+    let left = d.left_this_week(week);
+    if d.week_plan_now(week.number).is_some() {
+        out.push_str(
+            "Changed for the rest of this week only; the usual plan comes back next week. Sessions left:\n",
+        );
+        if left.is_empty() {
+            out.push_str("None, this week's sessions are done.\n");
+        }
+        for session in &left {
+            session_lines(out, session, d, "");
+        }
+    } else if left.is_empty() {
+        out.push_str("Left in the usual plan: none, this week's sessions are done.\n");
+    } else {
+        let names: Vec<&str> = left.iter().map(|s| s.name.as_str()).collect();
+        let _ = writeln!(out, "Left in the usual plan: {}.", names.join(", "));
+    }
+}
+
+/// For each exercise in the plan, the ones that can stand in for it.
+fn swap_options(out: &mut String, d: &AppData) {
+    let plan = d.plan.iter().flat_map(|p| &p.sessions);
+    let week = d.week_plan.iter().flat_map(|w| &w.sessions);
+    let mut seen: Vec<&str> = Vec::new();
+    let mut lines = Vec::new();
+    for pe in plan.chain(week).flat_map(|s| &s.exercises) {
+        let id = pe.exercise_id.as_str();
+        if seen.contains(&id) {
+            continue;
+        }
+        seen.push(id);
+        let options: Vec<&str> = alternatives(id, &d.settings.equipment)
+            .into_iter()
+            .filter(|e| d.settings.allows(e))
+            .map(|e| e.name)
+            .collect();
+        if !options.is_empty() {
+            lines.push(format!("- {}: {}", name(id), options.join(", ")));
+        }
+    }
+    if !lines.is_empty() {
+        let _ = writeln!(
+            out,
+            "\n## Swap options (same movement, suit the equipment and spared joints)\n{}",
+            lines.join("\n")
+        );
     }
 }
 
@@ -127,9 +199,9 @@ fn workout_lines(out: &mut String, w: &WorkoutLog, date: &dyn Fn(i64) -> String)
     }
 }
 
-/// The athlete's data for the coach. `this_week` counts Mondays in local
-/// time, and `date` formats a timestamp in local time.
-pub fn context(d: &AppData, now_ms: i64, this_week: i64, date: &dyn Fn(i64) -> String) -> String {
+/// The athlete's data for the coach. `week` is this local week, and `date`
+/// formats a timestamp in local time.
+pub fn context(d: &AppData, now_ms: i64, week: Week, date: &dyn Fn(i64) -> String) -> String {
     let mut out = String::new();
     let s = &d.settings;
     let goal = match s.goal {
@@ -159,7 +231,7 @@ pub fn context(d: &AppData, now_ms: i64, this_week: i64, date: &dyn Fn(i64) -> S
         let spare: Vec<&str> = s.spare.iter().map(|j| j.name()).collect();
         let _ = writeln!(out, "Joints to spare: {}.", names(&spare));
     }
-    if let Some(b) = d.block(this_week) {
+    if let Some(b) = d.block(week.number) {
         let _ = writeln!(
             out,
             "Training block: week {} of {}{}",
@@ -191,15 +263,13 @@ pub fn context(d: &AppData, now_ms: i64, this_week: i64, date: &dyn Fn(i64) -> S
                 } else {
                     ""
                 };
-                let _ = writeln!(out, "{}{next}:", session.name);
-                for pe in &session.exercises {
-                    let target = next_target(pe, &d.logs).describe(pe);
-                    let _ = writeln!(out, "- {}: {} [{target}]", name(&pe.exercise_id), dose(pe));
-                }
+                session_lines(&mut out, session, d, next);
             }
             for w in &plan.warnings {
                 let _ = writeln!(out, "Plan warning: {w}");
             }
+            this_week(&mut out, d, week, date);
+            swap_options(&mut out, d);
         }
     }
 
@@ -309,6 +379,14 @@ mod tests {
         format!("day {}", ms / DAY_MS)
     }
 
+    /// Week `number`, begun at the start of time: every workout is this week's.
+    fn week(number: i64) -> Week {
+        Week {
+            number,
+            start_ms: 0,
+        }
+    }
+
     fn bench(started_ms: i64, kg: f32, reps: u8) -> WorkoutLog {
         WorkoutLog {
             started_ms,
@@ -345,7 +423,7 @@ mod tests {
 
     #[test]
     fn empty_data_says_so() {
-        let text = context(&AppData::default(), 10 * DAY_MS, 0, &date);
+        let text = context(&AppData::default(), 10 * DAY_MS, week(0), &date);
         assert!(text.starts_with("Today: day 10\n"));
         assert!(
             text.contains(
@@ -368,7 +446,12 @@ mod tests {
             bench(now - 20 * DAY_MS, 60.0, 8),
             bench(now - 2 * DAY_MS, 62.5, 8),
         ];
-        let text = context(&d, now, 0, &date);
+        // The week began today: the two workouts are history, not this week's.
+        let today = Week {
+            number: 0,
+            start_ms: now,
+        };
+        let text = context(&d, now, today, &date);
         assert!(text.contains("Upper A (next up):"));
         assert!(text.contains("- Bench Press: 3 sets of 6 to 10 reps, 1 to 3 in reserve, rest 2:00 [Target: 62.5 kg × 9, one more rep than last time.]"));
         assert!(text.contains("1 workouts. Hard sets against the weekly target"));
@@ -387,7 +470,7 @@ mod tests {
             active: Some(bench(5 * DAY_MS, 70.0, 6)),
             ..AppData::default()
         };
-        let text = context(&d, 5 * DAY_MS, 0, &date);
+        let text = context(&d, 5 * DAY_MS, week(0), &date);
         assert!(text.contains("## Workout in progress\nday 5, Upper A:\n- Bench Press: 70 kg x 6"));
     }
 
@@ -409,10 +492,10 @@ mod tests {
             },
         );
         d.coach.forget_note("2", 4 * DAY_MS);
-        let text = context(&d, 5 * DAY_MS, 0, &date);
+        let text = context(&d, 5 * DAY_MS, week(0), &date);
         assert!(text.contains("## Coach notes from earlier chats (lasting facts, date last updated)\n- Left knee sore on deep squats (day 3)\n"));
         assert!(!text.contains("Trains before work"));
-        assert!(!context(&AppData::default(), 0, 0, &date).contains("Coach notes"));
+        assert!(!context(&AppData::default(), 0, week(0), &date).contains("Coach notes"));
     }
 
     #[test]
@@ -431,7 +514,7 @@ mod tests {
             logs: vec![w],
             ..AppData::default()
         };
-        let text = context(&d, 2 * DAY_MS, 0, &date);
+        let text = context(&d, 2 * DAY_MS, week(0), &date);
         assert!(text.contains("Before: sleep poor, energy poor, freshness good (rough day: one set fewer per exercise)\n"));
         assert!(text.contains("- Bench Press: 60 kg x 8 (warm-up, 2 in reserve), 60 kg x 8 (to failure)\n  Athlete's note: Left shoulder pinched\n"));
     }
@@ -464,7 +547,7 @@ mod tests {
             body: vec![weigh("b", 2, 80.5), weigh("a", 1, 81.0)],
             ..AppData::default()
         };
-        let text = context(&d, 2 * DAY_MS, 102, &date);
+        let text = context(&d, 2 * DAY_MS, week(102), &date);
         assert!(text.contains("Focus muscles (higher target): Chest.\n"));
         assert!(text.contains("Joints to spare: Knees.\n"));
         assert!(text.contains("Training block: week 3 of 5; week 5 is the deload.\n"));
@@ -473,12 +556,42 @@ mod tests {
         assert!(
             text.contains("## Body, oldest first\n- Bodyweight: 81 kg (day 1), 80.5 kg (day 2)\n")
         );
-        let deload = context(&d, 2 * DAY_MS, 104, &date);
+        let deload = context(&d, 2 * DAY_MS, week(104), &date);
         assert!(
             deload.contains(
                 "Training block: week 5 of 5, the deload week. Deload week: half the sets"
             )
         );
+    }
+
+    #[test]
+    fn the_week_so_far_a_changed_week_and_swap_options_reach_the_coach() {
+        use crate::change::{Change, Tweak};
+        let settings = Settings::default();
+        let mut d = AppData {
+            plan: Some(generate(&settings)),
+            settings,
+            ..AppData::default()
+        };
+        let this = Week {
+            number: 3,
+            start_ms: 20 * DAY_MS,
+        };
+        d.logs = vec![bench(15 * DAY_MS, 60.0, 8), bench(21 * DAY_MS, 60.0, 8)];
+        d.next_session = 1;
+        let text = context(&d, 22 * DAY_MS, this, &date);
+        assert!(text.contains("## This week (since Monday)\nDone: Upper A (day 21).\nLeft in the usual plan: Lower A, Upper B, Lower B.\n"));
+        assert!(text.contains("\n## Swap options (same movement, suit the equipment and spared joints)\n- Bench Press: "));
+        assert!(text.contains("Leg Press"));
+
+        let two = Change::Week(Tweak {
+            days: Some(2),
+            ..Tweak::default()
+        });
+        d.apply_change(&two, this).unwrap();
+        let text = context(&d, 22 * DAY_MS, this, &date);
+        assert!(text.contains("Changed for the rest of this week only; the usual plan comes back next week. Sessions left:\nFull Body A:\n- "));
+        assert!(text.contains("Full Body B:\n- "));
     }
 
     #[test]
@@ -490,7 +603,7 @@ mod tests {
                 .collect(),
             ..AppData::default()
         };
-        let text = context(&d, 500 * DAY_MS, 0, &date);
+        let text = context(&d, 500 * DAY_MS, week(0), &date);
         assert!(text.len() <= MAX_CHARS + 20);
         // Only the latest workouts are spelled out.
         assert_eq!(text.matches(", Upper A:").count(), RECENT);

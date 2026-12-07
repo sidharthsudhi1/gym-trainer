@@ -55,6 +55,9 @@ pub struct CoachMemory {
     /// search over old chats can be added later without changing this format.
     #[serde(default)]
     pub chat: Vec<ChatMessage>,
+    /// Ids of coach messages whose proposed change was applied.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub applied: Vec<String>,
 }
 
 impl CoachMemory {
@@ -67,6 +70,24 @@ impl CoachMemory {
         self.chat.push(msg);
         let extra = self.chat.len().saturating_sub(MAX_CHAT);
         self.chat.drain(..extra);
+        self.drop_stale_applied();
+    }
+
+    /// Marks the change proposed in message `id` as applied.
+    pub fn mark_applied(&mut self, id: &str) {
+        if !self.applied.iter().any(|a| a == id) {
+            self.applied.push(id.to_string());
+        }
+    }
+
+    pub fn is_applied(&self, id: &str) -> bool {
+        self.applied.iter().any(|a| a == id)
+    }
+
+    /// Forgets applied marks for messages no longer kept.
+    fn drop_stale_applied(&mut self) {
+        let chat = &self.chat;
+        self.applied.retain(|id| chat.iter().any(|m| &m.id == id));
     }
 
     pub fn forget_note(&mut self, id: &str, now_ms: i64) {
@@ -185,6 +206,11 @@ pub fn merge(local: &AppData, remote: &AppData, now_ms: i64) -> AppData {
     let extra = chat.len().saturating_sub(MAX_CHAT);
     chat.drain(..extra);
     out.coach.chat = chat;
+    // Applied on either phone means applied.
+    for id in local.coach.applied.iter().chain(&remote.coach.applied) {
+        out.coach.mark_applied(id);
+    }
+    out.coach.drop_stale_applied();
 
     out.updated_ms = local.updated_ms.max(remote.updated_ms);
     out
@@ -323,6 +349,7 @@ mod tests {
             coach: CoachMemory {
                 notes: vec![note("n1", "Left knee sore on squats", 5)],
                 chat: vec![msg("m1", 5, "hi")],
+                applied: vec!["m1".into()],
             },
             next_session: 2,
             updated_ms: 5,
@@ -354,12 +381,26 @@ mod tests {
     }
 
     #[test]
+    fn a_change_applied_on_either_phone_stays_applied() {
+        let mut a = AppData::default();
+        a.coach.chat = vec![msg("x", 1, "Two days?"), msg("y", 2, "<change>{}</change>")];
+        let mut b = a.clone();
+        b.coach.mark_applied("y");
+        assert!(merge(&a, &b, 10).coach.is_applied("y"));
+        assert!(merge(&b, &a, 10).coach.is_applied("y"));
+        // A mark for a message that is gone goes too.
+        b.coach.mark_applied("gone");
+        assert_eq!(merge(&a, &b, 10).coach.applied, ["y"]);
+    }
+
+    #[test]
     fn merging_a_copy_with_itself_changes_nothing() {
         let a = AppData {
             logs: vec![workout(1, "A")],
             coach: CoachMemory {
                 notes: vec![note("n1", "x", 1)],
                 chat: vec![msg("m", 1, "hi")],
+                applied: Vec::new(),
             },
             updated_ms: 7,
             ..AppData::default()
@@ -372,6 +413,7 @@ mod tests {
         let mut m = CoachMemory {
             notes: vec![note("a", "Knee sore", 1), note("b", "Trains mornings", 1)],
             chat: Vec::new(),
+            applied: Vec::new(),
         };
         let mut n = 0;
         let mut next = || {
@@ -418,6 +460,7 @@ mod tests {
         let mut m = CoachMemory {
             notes: vec![note("a", "x", 0)],
             chat: Vec::new(),
+            applied: Vec::new(),
         };
         m.forget_note("a", DAY);
         m.apply_notes(&[], 100 * DAY, &mut || "n".into());

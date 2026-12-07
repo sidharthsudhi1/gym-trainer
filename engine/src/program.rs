@@ -13,7 +13,7 @@
 
 use crate::block::DEFAULT_BLOCK_WEEKS;
 use crate::catalog::{CATALOG, Equipment, Exercise, Joint, Muscle, Pattern, exercise, strains};
-use crate::volume::{fmt_sets, plan_frequency, plan_volume, sets};
+use crate::volume::{Volume, fmt_sets, plan_frequency, plan_volume, sets};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -333,8 +333,29 @@ fn pick(pattern: Pattern, settings: &Settings, variant: usize) -> Option<&'stati
 }
 
 pub fn generate(settings: &Settings) -> Plan {
+    let sessions = build(settings, &split(settings.days), &Volume::new());
+    let warnings = warnings(&sessions, settings);
+    Plan {
+        sessions,
+        warnings,
+        start_week: 0,
+    }
+}
+
+/// `n` sessions for the rest of a week that changed. Sets already done this
+/// week (`done`) count toward the targets, so the new sessions make up what
+/// is missing. One session is full body.
+pub fn rest_of_week(settings: &Settings, n: u8, done: &Volume) -> Vec<Session> {
+    let days = if n <= 1 {
+        vec![Day::FullBody]
+    } else {
+        split(n)
+    };
+    build(settings, &days, done)
+}
+
+fn build(settings: &Settings, days: &[Day], done: &Volume) -> Vec<Session> {
     let cap = u32::from(settings.session_minutes.clamp(30, 120)) * 60;
-    let days = split(settings.days);
 
     // 1. Lay out every session at minimum sets. Drop the lowest-priority
     //    slots if even that runs past the session length.
@@ -378,16 +399,10 @@ pub fn generate(settings: &Settings) -> Plan {
     // 2. Add one set at a time to the muscle furthest below target, large
     //    muscles first, until every target is met or no session has time left.
     //    Focus muscles go first.
-    while let Some((si, ei)) = next_set(&sessions, &max_sets, settings, cap) {
+    while let Some((si, ei)) = next_set(&sessions, &max_sets, settings, cap, done) {
         sessions[si].exercises[ei].sets += 1;
     }
-
-    let warnings = warnings(&sessions, settings);
-    Plan {
-        sessions,
-        warnings,
-        start_week: 0,
-    }
+    sessions
 }
 
 fn next_set(
@@ -395,11 +410,12 @@ fn next_set(
     max_sets: &[Vec<u8>],
     settings: &Settings,
     cap: u32,
+    done: &Volume,
 ) -> Option<(usize, usize)> {
     let volume = plan_volume(sessions);
     let mut needy: Vec<(Muscle, f32)> = Muscle::ALL
         .iter()
-        .map(|&m| (m, settings.target(m) - sets(&volume, m)))
+        .map(|&m| (m, settings.target(m) - sets(&volume, m) - sets(done, m)))
         .filter(|&(_, gap)| gap > 0.0)
         .collect();
     let rank = |m: Muscle| (!settings.focus.contains(&m), m.tier());
@@ -501,6 +517,32 @@ mod tests {
             );
             assert_eq!(plan.sessions.len(), usize::from(days));
         }
+    }
+
+    #[test]
+    fn the_rest_of_a_week_has_the_sessions_asked_for_within_the_time_cap() {
+        let mut done = Volume::new();
+        done.insert(Muscle::Chest, 6.0);
+        for goal in [Goal::Hypertrophy, Goal::Strength] {
+            for n in 1..=6 {
+                let s = settings(goal, 4, 45);
+                let sessions = rest_of_week(&s, n, &done);
+                assert_eq!(sessions.len(), usize::from(n));
+                for session in &sessions {
+                    assert!(!session.exercises.is_empty());
+                    assert!(
+                        session.seconds() <= 45 * 60,
+                        "{} takes {} min",
+                        session.name,
+                        session.minutes()
+                    );
+                }
+            }
+        }
+        // Sets already done count: chest needs fewer than with nothing done.
+        let s = Settings::default();
+        let chest = |done: &Volume| sets(&plan_volume(&rest_of_week(&s, 2, done)), Muscle::Chest);
+        assert!(chest(&done) < chest(&Volume::new()));
     }
 
     #[test]

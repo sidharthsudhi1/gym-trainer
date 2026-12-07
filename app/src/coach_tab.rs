@@ -3,8 +3,13 @@
 
 use crate::coach::{Coach, Mode, configured};
 use crate::icons::{Icon, Svg};
+use crate::{Tab, local_week, now_ms, scroll_to_top, this_week};
+use engine::catalog::exercise;
+use engine::change::{Change, Preview, proposed, visible};
 use engine::data::AppData;
 use engine::memory::Speaker;
+use engine::program::Session;
+use engine::volume::fmt_sets;
 
 /// Messages shown; older ones stay in the archive and the backup.
 const SHOWN: usize = 60;
@@ -36,6 +41,183 @@ fn formatted(text: &str) -> impl IntoView + use<> {
     }
     flush(&mut bullets, &mut blocks);
     blocks
+}
+
+fn session_list(sessions: &[Session]) -> AnyView {
+    if sessions.is_empty() {
+        return view! { <p class="muted">"No sessions left this week."</p> }.into_any();
+    }
+    let items = sessions
+        .iter()
+        .map(|s| {
+            let sets: u32 = s.exercises.iter().map(|pe| u32::from(pe.sets)).sum();
+            let names: Vec<&str> = s
+                .exercises
+                .iter()
+                .map(|pe| exercise(&pe.exercise_id).map_or("Unknown exercise", |e| e.name))
+                .collect();
+            view! {
+                <li>
+                    <span class="row-head">
+                        <strong>{s.name.clone()}</strong>
+                        <span class="muted">{format!("{} min · {sets} sets", s.minutes())}</span>
+                    </span>
+                    <span class="ex-list">{names.join(", ")}</span>
+                </li>
+            }
+        })
+        .collect_view();
+    view! { <ul class="proposal-sessions">{items}</ul> }.into_any()
+}
+
+/// Before and After, the weekly sets that change, and Apply.
+fn proposal_body(
+    p: Preview,
+    show_after: RwSignal<bool>,
+    apply: impl Fn() + Copy + 'static,
+) -> impl IntoView {
+    let sets = (!p.sets.is_empty()).then(|| {
+        let items = p
+            .sets
+            .iter()
+            .map(|c| {
+                let below = c.after < c.target;
+                view! {
+                    <li class:below=below>
+                        {format!(
+                            "{}: {} of {} sets, was {}",
+                            c.muscle.name(),
+                            fmt_sets(c.after),
+                            fmt_sets(c.target),
+                            fmt_sets(c.before),
+                        )}
+                    </li>
+                }
+            })
+            .collect_view();
+        view! {
+            <p class="muted sets-head">"Weekly hard sets that change"</p>
+            <ul class="sets-change">{items}</ul>
+        }
+    });
+    let (before, after) = (p.before, p.after);
+    view! {
+        <div class="seg" role="group" aria-label="Sessions">
+            <button aria-pressed=move || (!show_after.get()).to_string() on:click=move |_| show_after.set(false)>
+                "Before"
+            </button>
+            <button aria-pressed=move || show_after.get().to_string() on:click=move |_| show_after.set(true)>
+                "After"
+            </button>
+        </div>
+        {move || if show_after.get() { session_list(&after) } else { session_list(&before) }}
+        {sets}
+        <button class="primary wide" on:click=move |_| apply()>
+            "Apply"
+        </button>
+    }
+}
+
+/// A change the coach proposed, worked out against the data as it is now.
+/// Nothing changes until Apply.
+#[component]
+fn ProposalCard(id: String, at_ms: i64, change: Result<Change, String>) -> impl IntoView {
+    let state = expect_context::<RwSignal<AppData>>();
+    let tab = expect_context::<RwSignal<Tab>>();
+    let change = match change {
+        Ok(c) => c,
+        Err(reason) => {
+            return view! {
+                <section class="card proposal">
+                    <p class="muted">{format!("The coach suggested a change the app can't make: {reason}.")}</p>
+                </section>
+            }
+            .into_any();
+        }
+    };
+    let show_after = RwSignal::new(true);
+    // Where the change shows once it is made.
+    let (place, target) = match change {
+        Change::Plan(_) | Change::Swap { .. } => ("Program", Tab::Program),
+        _ => ("Today", Tab::Today),
+    };
+    let stale = change.this_week_only() && local_week(at_ms) != local_week(now_ms());
+    let applied = {
+        let id = id.clone();
+        Memo::new(move |_| state.with(|d| d.coach.is_applied(&id)))
+    };
+    let preview = {
+        let change = change.clone();
+        Memo::new(move |_| state.with(|d| d.preview(&change, this_week())))
+    };
+    let apply = {
+        let (id, change) = (id.clone(), change.clone());
+        move || {
+            state.update(|d| {
+                if d.apply_change(&change, this_week()).is_ok() {
+                    d.coach.mark_applied(&id);
+                }
+            })
+        }
+    };
+    let apply = StoredValue::new(apply);
+    let title = change.title();
+    view! {
+        <section class="card proposal">
+            {move || {
+                // Once applied, the change may no longer preview (a swapped-out
+                // exercise has left the plan), so say so first.
+                if applied.get() {
+                    return view! {
+                        <h3>{title}</h3>
+                        {preview.get().ok().map(|p| view! { <p>{p.summary}</p> })}
+                        <p class="applied" role="status">
+                            {format!("Applied. See {place}.")}
+                        </p>
+                        <button class="wide" on:click=move |_| {
+                            tab.set(target);
+                            scroll_to_top();
+                        }>{format!("Open {place}")}</button>
+                    }
+                        .into_any();
+                }
+                match preview.get() {
+                    Err(reason) => {
+                        view! {
+                            <p class="muted">
+                                {format!("The coach suggested a change that can't be made now: {reason}.")}
+                            </p>
+                        }
+                            .into_any()
+                    }
+                    Ok(p) => {
+                        let status = if stale {
+                            Some("This was for an earlier week.")
+                        } else if !p.changes {
+                            Some("Your plan already matches this.")
+                        } else {
+                            None
+                        };
+                        let summary = p.summary.clone();
+                        let body = match status {
+                            Some(text) => view! { <p class="muted">{text}</p> }.into_any(),
+                            None => {
+                                proposal_body(p, show_after, move || apply.with_value(|f| f()))
+                                    .into_any()
+                            }
+                        };
+                        view! {
+                            <h3>{title}</h3>
+                            <p>{summary}</p>
+                            {body}
+                        }
+                            .into_any()
+                    }
+                }
+            }}
+        </section>
+    }
+    .into_any()
 }
 
 /// Asks for the access code. Shared by the Coach tab and Settings.
@@ -108,16 +290,32 @@ pub fn CoachTab() -> impl IntoView {
             chat[chat.len().saturating_sub(SHOWN)..].to_vec()
         })
     });
+    let has_plan = Memo::new(move |_| state.with(|d| d.plan.is_some()));
+    // Saved messages re-render when the chat changes, not on every streamed word.
     let chat = move || {
         let errors = coach.errors.get();
         let mut out: Vec<AnyView> = Vec::new();
         for m in saved.get() {
-            out.push(match m.from {
-                Speaker::Athlete => view! { <div class="bubble user">{m.text}</div> }.into_any(),
-                Speaker::Coach => {
-                    view! { <div class="bubble coach">{formatted(&m.text)}</div> }.into_any()
+            match m.from {
+                Speaker::Athlete => {
+                    out.push(view! { <div class="bubble user">{m.text.clone()}</div> }.into_any())
                 }
-            });
+                Speaker::Coach => {
+                    let shown = visible(&m.text);
+                    if !shown.is_empty() {
+                        out.push(
+                            view! { <div class="bubble coach">{formatted(&shown)}</div> }
+                                .into_any(),
+                        );
+                    }
+                    if let Some(change) = proposed(&m.text) {
+                        out.push(
+                            view! { <ProposalCard id=m.id.clone() at_ms=m.at_ms change /> }
+                                .into_any(),
+                        );
+                    }
+                }
+            }
             for (_, text) in errors.iter().filter(|(id, _)| *id == m.id) {
                 out.push(
                     view! { <div class="bubble error" role="alert">{text.clone()}</div> }
@@ -125,14 +323,17 @@ pub fn CoachTab() -> impl IntoView {
                 );
             }
         }
-        out.push(match coach.pending.get() {
-            Some(t) if t.is_empty() => {
-                view! { <div class="bubble coach thinking">"Thinking…"</div> }.into_any()
-            }
-            Some(t) => view! { <div class="bubble coach">{formatted(&t)}</div> }.into_any(),
-            None => ().into_any(),
-        });
         out
+    };
+    let streaming = move || {
+        coach.pending.get().map(|t| {
+            let shown = visible(&t);
+            if shown.is_empty() {
+                view! { <div class="bubble coach thinking">"Thinking…"</div> }.into_any()
+            } else {
+                view! { <div class="bubble coach">{formatted(&shown)}</div> }.into_any()
+            }
+        })
     };
 
     view! {
@@ -145,7 +346,7 @@ pub fn CoachTab() -> impl IntoView {
                     <div>
                         <h2>"Coach"</h2>
                         <p class="muted">
-                            "Sees your plan, targets and recent workouts, remembers your notes and past chats, and sticks to the app's rules."
+                            "Sees your plan, workouts and past chats. Tell it when your week changes, and it suggests new sessions for you to apply."
                         </p>
                     </div>
                 </div>
@@ -164,10 +365,18 @@ pub fn CoachTab() -> impl IntoView {
                     >
                         "Review my last workout"
                     </button>
+                    <button
+                        class="small"
+                        disabled=move || coach.busy.get() || !has_plan.get()
+                        on:click=move |_| send(Mode::Chat, "Why these weights for my next session?".into())
+                    >
+                        "Why these weights?"
+                    </button>
                 </div>
             </section>
             <div class="chat" role="log" aria-live="polite" aria-busy=move || coach.busy.get().to_string()>
                 {chat}
+                {streaming}
             </div>
             <form
                 class="ask"
@@ -183,7 +392,7 @@ pub fn CoachTab() -> impl IntoView {
                     id="coach-question"
                     rows="2"
                     maxlength="2000"
-                    placeholder="Ask about your training…"
+                    placeholder="Ask, or tell the coach how your week looks…"
                     node_ref=field
                     on:input:target=move |ev| question.set(ev.target().value())
                 ></textarea>

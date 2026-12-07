@@ -68,7 +68,9 @@ This repo deploys itself to GitHub Pages. On every push to `main`, [`.github/wor
 
 ## AI coach
 
-The Coach tab answers questions about your training, reviews a finished workout and runs a weekly check-in. It sees your settings, plan, this session's targets and your recent workouts, and is told to stay within the rules above. The weights and reps themselves still come from the rules engine, not the model.
+The Coach tab answers questions about your training, reviews a finished workout, runs a weekly check-in and explains the next session's weights. It sees your settings, plan, this session's targets, this week so far and your recent workouts, and is told to stay within the rules above. The weights and reps themselves still come from the rules engine, not the model.
+
+When your week goes off plan, tell the coach ("only two days left this week", "hotel gym with dumbbells", "my knee hurts on squats"). It can propose one change: the rest of this week only, the plan for good, a swap, a deload or a new block. The app checks the change, makes the new sessions with the same rules, and shows them before and after with the weekly sets that change. Nothing changes until you tap Apply. A change to this week counts the sets you already did; the usual plan comes back the next Monday, and Today has a button to go back to it sooner.
 
 Answers come from an open model (DeepSeek V4 Flash) on [DeepInfra](https://deepinfra.com), through a small Cloudflare Worker in `worker/`. The Worker keeps the API key off the phone, accepts only this site and your access code, allows 10 requests a minute per address, and caps each answer at 700 tokens. DeepInfra [says](https://docs.deepinfra.com/account/data-privacy) inference inputs are not stored. Hosting stays free; each answer costs well under a tenth of a cent in DeepInfra fees.
 

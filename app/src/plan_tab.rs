@@ -287,6 +287,7 @@ fn BlockCard() -> impl IntoView {
     move || {
         let this_week = local_week(now_ms());
         let b = state.with(|d| d.block(this_week))?;
+        let changed = state.with(|d| d.week_plan_now(this_week).is_some());
         let deload = b.deload();
         let weeks = (1..=b.weeks)
             .map(|w| {
@@ -330,6 +331,9 @@ fn BlockCard() -> impl IntoView {
                 <h2>{title}</h2>
                 <ol class="block-weeks" aria-hidden="true">{weeks}</ol>
                 <p class="muted">{text}</p>
+                {changed.then(|| view! {
+                    <p class="muted">"The coach changed the rest of this week: Today shows those sessions."</p>
+                })}
                 <button class="wide" on:click=act>
                     {move || if sure.get() { "Tap again to confirm" } else { action }}
                 </button>

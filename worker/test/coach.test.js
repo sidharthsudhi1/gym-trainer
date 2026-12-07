@@ -132,3 +132,12 @@ test('upstream failures come back as 502 without the key', async () => {
   assert.ok(!text.includes(KEY));
   assert.deepEqual(JSON.parse(text), { error: 'coach service error (401)' });
 });
+
+test('the rules tell the coach how to propose a change the app can read', () => {
+  assert.match(SYSTEM, /<change>JSON<\/change>/);
+  // Each kind the app's engine reads (engine/src/change.rs).
+  for (const kind of ['"week"', '"plan"', '"swap"', '"deload"', '"new block"']) {
+    assert.ok(SYSTEM.includes(`{"change":${kind}`), kind);
+  }
+  assert.match(SYSTEM, /Nothing changes until the athlete taps Apply/);
+});

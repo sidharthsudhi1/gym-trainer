@@ -64,6 +64,18 @@ pub fn local_week(ms: i64) -> i64 {
     (local_day + 3).div_euclid(7)
 }
 
+/// This local week: its number and the moment Monday began.
+pub fn this_week() -> engine::data::Week {
+    let number = local_week(now_ms());
+    // Monday's date as if it were UTC, then shifted to local midnight.
+    let monday = (number * 7 - 3) * DAY_MS;
+    let offset_min = js_sys::Date::new(&JsValue::from_f64(monday as f64)).get_timezone_offset();
+    engine::data::Week {
+        number,
+        start_ms: monday + (offset_min * 60_000.0) as i64,
+    }
+}
+
 /// Countdown between sets, shared by the workout's Tag and the bar above the tabs.
 #[derive(Clone, Copy)]
 pub struct RestTimer {

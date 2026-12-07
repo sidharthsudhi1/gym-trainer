@@ -257,8 +257,10 @@ fn SessionPicker() -> impl IntoView {
             let this_week = local_week(now_ms());
             // In a deload week the cards show the lighter session that will start.
             let deload = d.block(this_week).is_some_and(|b| b.deload());
-            let shown: Vec<Session> = plan
-                .sessions
+            // The coach may have changed the rest of this week.
+            let changed = d.week_plan_now(this_week).map(|w| w.sessions.len());
+            let shown: Vec<Session> = d
+                .sessions_now(this_week)
                 .iter()
                 .map(|s| Session {
                     name: s.name.clone(),
@@ -274,7 +276,7 @@ fn SessionPicker() -> impl IntoView {
                 .iter()
                 .filter(|w| local_week(w.started_ms) == this_week)
                 .count();
-            let planned = plan.sessions.len();
+            let planned = changed.map_or(plan.sessions.len(), |left| done + left);
             let progress = match block_label(d) {
                 Some(block) => format!("{done} of {planned} sessions done · {block}"),
                 None => format!("{done} of {planned} sessions done"),
@@ -295,7 +297,31 @@ fn SessionPicker() -> impl IntoView {
                 </section>
             };
 
-            let next_index = d.next_session.min(planned.saturating_sub(1));
+            let note = changed.map(|left| {
+                if left == 0 {
+                    view! {
+                        <section class="card week-changed">
+                            <p>"That's this week's sessions done. Your usual plan comes back on Monday."</p>
+                        </section>
+                    }
+                    .into_any()
+                } else {
+                    view! {
+                        <section class="card week-changed">
+                            <p>"The coach changed the rest of this week. Your usual plan comes back on Monday."</p>
+                            <button class="small" on:click=move |_| state.update(|d| d.week_plan = None)>
+                                "Use my usual plan"
+                            </button>
+                        </section>
+                    }
+                    .into_any()
+                }
+            });
+            let next_index = if changed.is_some_and(|left| left > 0) {
+                0
+            } else {
+                d.next_session.min(shown.len().saturating_sub(1))
+            };
             let cards = shown
                 .iter()
                 .enumerate()
@@ -386,6 +412,7 @@ fn SessionPicker() -> impl IntoView {
             let others = (!cards.is_empty()).then(|| view! { <p class="section-label">"Other sessions"</p> });
             view! {
                 {week}
+                {note}
                 {next}
                 {others}
                 {cards}

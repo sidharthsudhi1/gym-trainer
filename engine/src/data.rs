@@ -4,10 +4,27 @@ use crate::block::{BlockWeek, block_week};
 use crate::body::BodyEntry;
 use crate::log::WorkoutLog;
 use crate::memory::CoachMemory;
-use crate::program::{Plan, Settings};
+use crate::program::{Plan, Session, Settings};
 use serde::{Deserialize, Serialize};
 
 pub const DATA_VERSION: u32 = 1;
+
+/// A local week: its number (Mondays since 1970) and when it began.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Week {
+    pub number: i64,
+    pub start_ms: i64,
+}
+
+/// The rest of one week, changed from the coach's chat. The usual plan
+/// comes back the week after.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct WeekPlan {
+    /// The local week it is for.
+    pub week: i64,
+    /// Sessions still to do, in order. Each one goes when it is finished.
+    pub sessions: Vec<Session>,
+}
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct AppData {
@@ -40,6 +57,9 @@ pub struct AppData {
     /// Bodyweight and measurements.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub body: Vec<BodyEntry>,
+    /// This week's sessions, when the coach changed them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub week_plan: Option<WeekPlan>,
 }
 
 impl Default for AppData {
@@ -56,6 +76,7 @@ impl Default for AppData {
             updated_ms: 0,
             deleted_logs: Vec::new(),
             body: Vec::new(),
+            week_plan: None,
         }
     }
 }
@@ -83,6 +104,7 @@ impl AppData {
             self.next_session,
             &self.active,
             self.last_backup_ms,
+            &self.week_plan,
         ))
         .expect("app data always serialises")
     }
@@ -108,6 +130,21 @@ impl AppData {
         }
     }
 
+    /// The week's changed sessions, if the coach changed this week.
+    pub fn week_plan_now(&self, this_week: i64) -> Option<&WeekPlan> {
+        self.week_plan.as_ref().filter(|w| w.week == this_week)
+    }
+
+    /// The sessions to pick from now: the changed week's, while any are
+    /// left, otherwise the plan's.
+    pub fn sessions_now(&self, this_week: i64) -> &[Session] {
+        match self.week_plan_now(this_week) {
+            Some(w) if !w.sessions.is_empty() => &w.sessions,
+            _ => self.plan.as_ref().map_or(&[], |p| &p.sessions),
+        }
+    }
+
+    /// Starts session `session_index` of `sessions_now`.
     pub fn start_workout(
         &mut self,
         session_index: usize,
@@ -115,12 +152,12 @@ impl AppData {
         this_week: i64,
         readiness: Option<crate::log::Readiness>,
     ) {
+        // A change for an earlier week has run its course.
+        if self.week_plan_now(this_week).is_none() {
+            self.week_plan = None;
+        }
         let deload = self.block(this_week).is_some_and(BlockWeek::deload);
-        let Some(session) = self
-            .plan
-            .as_ref()
-            .and_then(|p| p.sessions.get(session_index))
-        else {
+        let Some(session) = self.sessions_now(this_week).get(session_index) else {
             return;
         };
         self.active = Some(WorkoutLog::start(
@@ -133,13 +170,14 @@ impl AppData {
         ));
     }
 
-    /// Swaps `from` for `to` everywhere in the plan, and in plans made later.
+    /// Swaps `from` for `to` everywhere in the plan and a changed week, and
+    /// in plans made later.
     pub fn swap_in_plan(&mut self, from: &str, to: &str) {
-        if let Some(plan) = self.plan.as_mut() {
-            for pe in plan.sessions.iter_mut().flat_map(|s| &mut s.exercises) {
-                if pe.exercise_id == from {
-                    pe.exercise_id = to.to_string();
-                }
+        let plan = self.plan.iter_mut().flat_map(|p| &mut p.sessions);
+        let week = self.week_plan.iter_mut().flat_map(|w| &mut w.sessions);
+        for pe in plan.chain(week).flat_map(|s| &mut s.exercises) {
+            if pe.exercise_id == from {
+                pe.exercise_id = to.to_string();
             }
         }
         self.settings.record_swap(from, to);
@@ -205,12 +243,23 @@ impl AppData {
         }
     }
 
-    /// Saves completed sets to the log and moves the rotation on.
+    /// Saves completed sets to the log and moves the rotation on, or, in a
+    /// changed week, crosses the session off the week.
     /// A workout with no completed sets is dropped and the rotation stays put.
     pub fn finish_workout(&mut self) {
         let Some(done) = self.active.take().and_then(WorkoutLog::finished) else {
             return;
         };
+        if let Some(week) = self.week_plan.as_mut()
+            && week
+                .sessions
+                .get(done.session_index)
+                .is_some_and(|s| s.name == done.session_name)
+        {
+            week.sessions.remove(done.session_index);
+            self.logs.push(done);
+            return;
+        }
         let count = self.plan.as_ref().map_or(0, |p| p.sessions.len());
         if count > 0 {
             self.next_session = (done.session_index + 1) % count;

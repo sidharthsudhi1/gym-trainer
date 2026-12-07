@@ -3,7 +3,7 @@
 //! exchange is saved in the app data (so it is backed up and survives a
 //! reload), and after each answer the coach updates its notes.
 
-use crate::{fmt_date, local_week, now_ms};
+use crate::{fmt_date, now_ms, this_week};
 use engine::data::AppData;
 use engine::memory::{ChatMessage, Speaker};
 use leptos::prelude::*;
@@ -139,9 +139,8 @@ impl Coach {
                 serde_json::json!({ "role": role, "content": content.chars().take(MESSAGE_CHARS).collect::<String>() })
             })
             .collect();
-        let context = state.with_untracked(|d| {
-            engine::coach::context(d, now_ms(), local_week(now_ms()), &fmt_date)
-        });
+        let context =
+            state.with_untracked(|d| engine::coach::context(d, now_ms(), this_week(), &fmt_date));
         let body =
             serde_json::json!({ "mode": mode.as_str(), "context": context, "messages": messages })
                 .to_string();
@@ -205,6 +204,9 @@ async fn remember(code: &str, question: &str, reply: &str, state: RwSignal<AppDa
     let notes: Vec<String> =
         state.with_untracked(|d| d.coach.live_notes().map(|n| n.text.clone()).collect());
     let clip = |t: &str| t.chars().take(MESSAGE_CHARS).collect::<String>();
+    // The notes are about the athlete, not the change the coach proposed.
+    let reply = engine::change::visible(reply);
+    let reply = reply.as_str();
     let body = serde_json::json!({
         "date": fmt_date(now_ms()),
         "notes": notes,

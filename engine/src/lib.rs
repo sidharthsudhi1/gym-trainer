@@ -5,6 +5,7 @@
 pub mod block;
 pub mod body;
 pub mod catalog;
+pub mod change;
 pub mod coach;
 pub mod cues;
 pub mod data;
