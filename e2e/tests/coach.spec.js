@@ -1,56 +1,15 @@
 import AxeBuilder from '@axe-core/playwright';
 import { test, expect, open, tab, makePlan, startSession, logSet, stored } from './helpers.js';
-
-const CODE = 'squat-2026';
+import { CODE, sse, fakeCoach, saveCode, ask } from './fake-server.js';
 
 // Playwright cannot route requests that pass through a service worker (WebKit
 // sends them on to the real server), so these tests run without one.
 test.use({ serviceWorkers: 'block' });
 
-/** A streamed reply in the format the proxy passes through from DeepInfra. */
-const sse = (...pieces) =>
-  pieces.map((p) => `data: ${JSON.stringify({ choices: [{ delta: { content: p } }] })}\n\n`).join('') + 'data: [DONE]\n\n';
-
-/**
- * Stands in for the coach proxy: answers the CORS preflight like the real
- * Worker, records each request, and replies with `reply(n)` for the nth one.
- */
-async function fakeCoach(page, reply = () => ({ body: sse('Good ', 'work.') })) {
-  const calls = [];
-  const cors = {
-    'Access-Control-Allow-Origin': '*',
-    'Access-Control-Allow-Methods': 'POST',
-    'Access-Control-Allow-Headers': 'content-type, x-coach-code',
-  };
-  await page.route('**/coach', async (route) => {
-    const req = route.request();
-    if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
-    calls.push({ headers: req.headers(), body: req.postDataJSON() });
-    const r = reply(calls.length) ?? {};
-    if (r.abort) return route.abort('internetdisconnected');
-    if (r.status) {
-      return route.fulfill({ status: r.status, headers: cors, contentType: 'application/json', body: '{"error":"no"}' });
-    }
-    return route.fulfill({ status: 200, headers: cors, contentType: 'text/event-stream', body: r.body ?? sse('Good ', 'work.') });
-  });
-  return calls;
-}
-
-async function saveCode(page) {
-  await tab(page, 'Coach');
-  await page.getByLabel('Access code').fill(CODE);
-  await page.getByRole('button', { name: 'Save code' }).click();
-  await expect(page.getByRole('heading', { name: 'Coach', exact: true })).toBeVisible();
-}
-
-async function ask(page, question) {
-  await page.getByLabel('Your question').fill(question);
-  await page.getByRole('button', { name: 'Send' }).click();
-}
-
 const coachCode = (page) => page.evaluate(() => localStorage.getItem('gym-trainer-coach-code'));
 
 test('asks for the access code once, keeps it out of backups, and can forget it', async ({ page }) => {
+  await fakeCoach(page);
   await open(page);
   await tab(page, 'Coach');
   await expect(page.getByRole('heading', { name: 'Coach access' })).toBeVisible();

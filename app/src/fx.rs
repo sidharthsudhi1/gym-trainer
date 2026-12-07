@@ -8,10 +8,73 @@
 //!   in style.css.
 //!
 //! Everything stands still when the phone asks for reduced motion.
+//!
+//! Sheet motion runs on anime.js through `js/motion.js` (`window.gtMotion`).
+//! If that script is missing, the calls fail quietly and nothing animates.
 
 use leptos::prelude::*;
+use std::cell::Cell;
 use std::f64::consts::PI;
+use std::rc::Rc;
 use std::time::Duration;
+use wasm_bindgen::prelude::*;
+
+#[wasm_bindgen]
+extern "C" {
+    #[wasm_bindgen(catch, js_namespace = gtMotion, js_name = sheetIn)]
+    fn js_sheet_in(el: &web_sys::Element) -> Result<(), JsValue>;
+    #[wasm_bindgen(catch, js_namespace = gtMotion, js_name = sheetOut)]
+    fn js_sheet_out(el: &web_sys::Element, done: &js_sys::Function) -> Result<(), JsValue>;
+    #[wasm_bindgen(catch, js_namespace = gtMotion, js_name = roll)]
+    fn js_roll(el: &web_sys::Element) -> Result<(), JsValue>;
+    #[wasm_bindgen(catch, js_namespace = gtAlerts, js_name = unlock)]
+    fn js_unlock_sound() -> Result<(), JsValue>;
+    #[wasm_bindgen(catch, js_namespace = gtAlerts, js_name = beep)]
+    fn js_beep() -> Result<(), JsValue>;
+    #[wasm_bindgen(catch, js_namespace = gtAlerts, js_name = keepAwake)]
+    fn js_keep_awake(on: bool) -> Result<(), JsValue>;
+}
+
+/// Rolls a changed number up into place.
+pub fn roll(el: &web_sys::Element) {
+    let _ = js_roll(el);
+}
+
+/// Lets the rest beep play later. Call from a tap: iOS only starts audio then.
+pub fn unlock_sound() {
+    let _ = js_unlock_sound();
+}
+
+pub fn beep() {
+    let _ = js_beep();
+}
+
+/// Keeps the screen on (or lets it sleep again).
+pub fn keep_awake(on: bool) {
+    let _ = js_keep_awake(on);
+}
+
+/// Slides a bottom sheet's panel up into view.
+pub fn sheet_in(el: &web_sys::Element) {
+    let _ = js_sheet_in(el);
+}
+
+/// Slides the panel down, then runs `done`. Runs `done` at once if motion.js
+/// is unavailable, so the sheet always closes.
+pub fn sheet_out(el: &web_sys::Element, done: impl FnOnce() + 'static) {
+    let slot = Rc::new(Cell::new(Some(done)));
+    let from_js = slot.clone();
+    let callback = Closure::once_into_js(move || {
+        if let Some(f) = from_js.take() {
+            f();
+        }
+    });
+    if js_sheet_out(el, callback.unchecked_ref()).is_err()
+        && let Some(f) = slot.take()
+    {
+        f();
+    }
+}
 
 /// Whether the phone asks for less motion (an accessibility setting).
 pub fn reduced_motion() -> bool {
@@ -99,9 +162,8 @@ pub fn Ticker(value: i64) -> impl IntoView {
     view! { <span class="ticker">{move || fmt_int(shown.get())}</span> }
 }
 
-const CONFETTI_COLORS: [&str; 6] = [
-    "#14b8a6", "#f59e0b", "#3b82f6", "#ec4899", "#22c55e", "#a855f7",
-];
+/// Paper bits in the world's own colours: Hevy blue and Tag white.
+const CONFETTI_COLORS: [&str; 4] = ["#1d83ea", "#f4f4f0", "#4da3f5", "#1670d0"];
 
 /// A one-off burst of paper bits over the whole screen. Hidden from screen
 /// readers and taps; skipped entirely when the phone asks for reduced motion.

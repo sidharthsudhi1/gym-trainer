@@ -1,22 +1,50 @@
-//! Plan screen: settings form, the generated week, and the rules behind it.
+//! Program screen: the training block, the settings form, the generated week
+//! (with swaps that last), and the rules behind it.
 
 use crate::icons::{Icon, Svg};
-use engine::catalog::{Equipment, Muscle, exercise};
+use crate::sheet::Sheet;
+use crate::workout_tab::gear;
+use crate::{local_week, now_ms};
+use engine::block::{BLOCK_WEEKS, DELOAD_ADVICE};
+use engine::catalog::{CATALOG, Equipment, Joint, Muscle, alternatives, exercise, strains};
 use engine::data::AppData;
-use engine::program::{Goal, Plan, Settings, fmt_rest, generate};
+use engine::program::{FOCUS_EXTRA, Goal, Plan, Settings, fmt_rest, generate};
 use engine::volume::{fmt_sets, plan_frequency, plan_volume, sets};
 use leptos::prelude::*;
 
-/// "Build muscle · 4 days · 60 min · 10 sets per muscle".
+/// "Build muscle · 4 days · 60 min · 10 sets per muscle", plus focus muscles
+/// and spared joints when there are any.
 fn describe(s: &Settings) -> String {
     let goal = match s.goal {
         Goal::Hypertrophy => "Build muscle",
         Goal::Strength => "Get stronger",
     };
-    format!(
+    let mut out = format!(
         "{goal} · {} days · {} min · {} sets per muscle",
         s.days, s.session_minutes, s.weekly_sets
-    )
+    );
+    if !s.focus.is_empty() {
+        let names: Vec<&str> = s.focus.iter().map(|m| m.name()).collect();
+        out.push_str(&format!(" · focus: {}", names.join(", ")));
+    }
+    if !s.spare.is_empty() {
+        let names: Vec<&str> = s.spare.iter().map(|j| j.name()).collect();
+        out.push_str(&format!(" · sparing: {}", names.join(", ")));
+    }
+    out
+}
+
+/// Names of the exercises the spared joints leave out.
+fn left_out(spare: &[Joint]) -> Vec<&'static str> {
+    CATALOG
+        .iter()
+        .filter(|e| strains(e.id).iter().any(|j| spare.contains(j)))
+        .map(|e| e.name)
+        .collect()
+}
+
+fn name(id: &str) -> &'static str {
+    exercise(id).map_or("Unknown exercise", |e| e.name)
 }
 
 #[component]
@@ -27,9 +55,13 @@ pub fn PlanTab() -> impl IntoView {
     // Once there is a plan, the form folds away so the plan comes first.
     let open = RwSignal::new(!has_plan.get_untracked());
     let make_plan = move |_| {
-        let settings = form.get_untracked();
-        let plan = generate(&settings);
+        let mut settings = form.get_untracked();
         state.update(|d| {
+            // Swaps are made from the plan, not this form, so keep the latest.
+            settings.swaps = d.settings.swaps.clone();
+            let mut plan = generate(&settings);
+            // A new plan starts a new training block.
+            plan.start_week = local_week(now_ms());
             d.settings = settings;
             d.plan = Some(plan);
             d.next_session = 0;
@@ -37,11 +69,56 @@ pub fn PlanTab() -> impl IntoView {
         open.set(false);
     };
     let initial = form.get_untracked();
+    // Equipment, sets, focus and joints fold away: the defaults suit most.
+    let more = RwSignal::new(false);
+    let swapping = RwSignal::new(None::<String>);
+    let swap_open = RwSignal::new(false);
+
+    // A checkbox per option, kept in step with a list in the form.
+    fn toggle<T: Copy + PartialEq + Send + Sync + 'static>(
+        form: RwSignal<Settings>,
+        list: fn(&mut Settings) -> &mut Vec<T>,
+        item: T,
+        on: bool,
+    ) {
+        form.update(|f| {
+            let l = list(f);
+            l.retain(|x| *x != item);
+            if on {
+                l.push(item);
+            }
+        });
+    }
 
     view! {
+        <BlockCard />
+        <Show when=move || !has_plan.get()>
+            <section class="plan-tag">
+                <div class="tag">
+                    <h2>"Your plan"</h2>
+                    <p class="tag-num">
+                        {move || form.with(|f| f.days)}
+                        " "
+                        <small>"days a week"</small>
+                    </p>
+                    <p class="tag-sub">
+                        {move || {
+                            form.with(|f| {
+                                let goal = match f.goal {
+                                    Goal::Hypertrophy => "Build muscle",
+                                    Goal::Strength => "Get stronger",
+                                };
+                                format!("{goal} · {} min · {}-week blocks", f.session_minutes, f.block_weeks)
+                            })
+                        }}
+                    </p>
+                </div>
+            </section>
+        </Show>
         <section class="card setup">
             <div class="setup-head">
-                <h2>"Your setup"</h2>
+                // On first run the Tag above names the plan; the heading stays for screen readers.
+                <h2 class:sr-only=move || !has_plan.get()>"Your setup"</h2>
                 <Show when=move || has_plan.get()>
                     <button
                         class="small"
@@ -103,6 +180,36 @@ pub fn PlanTab() -> impl IntoView {
                 </select>
             </label>
             <label>
+                "Training block"
+                <select on:change:target=move |ev| {
+                    if let Ok(weeks) = ev.target().value().parse() {
+                        form.update(|f| f.block_weeks = weeks);
+                    }
+                }>
+                    {BLOCK_WEEKS
+                        .into_iter()
+                        .map(|n| {
+                            view! {
+                                <option value=n.to_string() selected=initial.block_weeks == n>
+                                    {format!("{n} weeks, the last a deload")}
+                                </option>
+                            }
+                        })
+                        .collect_view()}
+                </select>
+            </label>
+            <button
+                type="button"
+                class="more-toggle"
+                aria-expanded=move || more.get().to_string()
+                aria-controls="more-options"
+                on:click=move |_| more.update(|m| *m = !*m)
+            >
+                <span>"More options"</span>
+                <Svg icon=Icon::ChevronDown />
+            </button>
+            <div id="more-options" hidden=move || !more.get()>
+            <label>
                 {move || format!("Weekly hard sets per muscle: {}", form.with(|f| f.weekly_sets))}
                 <input
                     type="range"
@@ -128,13 +235,7 @@ pub fn PlanTab() -> impl IntoView {
                                     type="checkbox"
                                     checked=initial.equipment.contains(&eq)
                                     on:change:target=move |ev| {
-                                        let on = ev.target().checked();
-                                        form.update(|f| {
-                                            f.equipment.retain(|e| *e != eq);
-                                            if on {
-                                                f.equipment.push(eq);
-                                            }
-                                        });
+                                        toggle(form, |f| &mut f.equipment, eq, ev.target().checked())
                                     }
                                 />
                                 {eq.name()}
@@ -143,6 +244,61 @@ pub fn PlanTab() -> impl IntoView {
                     })
                     .collect_view()}
             </fieldset>
+            <fieldset class="checks" aria-describedby="focus-hint">
+                <legend>"Focus muscles"</legend>
+                <p class="muted hint" id="focus-hint">
+                    {format!("Each gets {FOCUS_EXTRA} more hard sets a week, up to 20, and comes first when time runs short.")}
+                </p>
+                {Muscle::ALL
+                    .into_iter()
+                    .map(|m| {
+                        view! {
+                            <label>
+                                <input
+                                    type="checkbox"
+                                    checked=initial.focus.contains(&m)
+                                    on:change:target=move |ev| {
+                                        toggle(form, |f| &mut f.focus, m, ev.target().checked())
+                                    }
+                                />
+                                {m.name()}
+                            </label>
+                        }
+                    })
+                    .collect_view()}
+            </fieldset>
+            <fieldset class="checks" aria-describedby="spare-hint">
+                <legend>"Joints to spare"</legend>
+                <p class="muted hint" id="spare-hint" aria-live="polite">
+                    {move || {
+                        let out = form.with(|f| left_out(&f.spare));
+                        if out.is_empty() {
+                            "Leaves out the exercises that load a joint most.".to_string()
+                        } else {
+                            format!("Leaves out: {}.", out.join(", "))
+                        }
+                    }}
+                </p>
+                {Joint::ALL
+                    .into_iter()
+                    .map(|j| {
+                        view! {
+                            <label>
+                                <input
+                                    type="checkbox"
+                                    checked=initial.spare.contains(&j)
+                                    on:change:target=move |ev| {
+                                        toggle(form, |f| &mut f.spare, j, ev.target().checked())
+                                    }
+                                />
+                                {j.name()}
+                            </label>
+                        }
+                    })
+                    .collect_view()}
+            </fieldset>
+            </div>
+            <YourSwaps />
             <button class="primary wide" on:click=make_plan>
                 "Make my plan"
             </button>
@@ -150,22 +306,198 @@ pub fn PlanTab() -> impl IntoView {
         </section>
         {move || {
             state.with(|d| {
-                d.plan.clone().map(|plan| view! { <PlanView plan target=f32::from(d.settings.weekly_sets) /> })
+                d.plan.clone().map(|plan| {
+                    view! { <PlanView plan settings=d.settings.clone() swapping swap_open /> }
+                })
             })
         }}
         <Rules />
+        <Sheet open=swap_open title="Swap exercise">
+            <SwapMenu swapping swap_open />
+        </Sheet>
     }
 }
 
+/// "Week 3 of 6", the weeks as a strip, and a way to move the deload.
 #[component]
-fn PlanView(plan: Plan, target: f32) -> impl IntoView {
+fn BlockCard() -> impl IntoView {
+    let state = expect_context::<RwSignal<AppData>>();
+    move || {
+        let this_week = local_week(now_ms());
+        let b = state.with(|d| d.block(this_week))?;
+        let changed = state.with(|d| d.week_plan_now(this_week).is_some());
+        let deload = b.deload();
+        let weeks = (1..=b.weeks)
+            .map(|w| {
+                view! {
+                    <li class:done={w < b.week} class:now={w == b.week} class:deload={w == b.weeks}></li>
+                }
+            })
+            .collect_view();
+        let (title, sub, text, action) = if deload {
+            (
+                "Deload week",
+                "Recover, then a new block".to_string(),
+                DELOAD_ADVICE.to_string(),
+                "Skip it and start a new block",
+            )
+        } else {
+            (
+                "Training week",
+                format!("Week {} is the deload", b.weeks),
+                "The deload halves the sets and takes about 10% off the weights, so fatigue drops before the next block."
+                    .to_string(),
+                "Deload this week",
+            )
+        };
+        let sure = RwSignal::new(false);
+        let act = move |_| {
+            if !sure.get_untracked() {
+                sure.set(true);
+                return;
+            }
+            state.update(|d| {
+                if deload {
+                    d.new_block(this_week);
+                } else {
+                    d.deload_now(this_week);
+                }
+            });
+        };
+        Some(view! {
+            <section class="block">
+                <div class="tag">
+                    <h2>{title}</h2>
+                    <p class="tag-num">
+                        {b.week}
+                        " "
+                        <small>{format!("of {}", b.weeks)}</small>
+                    </p>
+                    <p class="tag-sub">{sub}</p>
+                </div>
+                <ol class="block-weeks" aria-hidden="true">{weeks}</ol>
+                <p class="muted">{text}</p>
+                {changed.then(|| view! {
+                    <p class="muted">"The coach changed the rest of this week: Today shows those sessions."</p>
+                })}
+                <button class="wide" on:click=act>
+                    {move || if sure.get() { "Tap again to confirm" } else { action }}
+                </button>
+            </section>
+        })
+    }
+}
+
+/// Swaps made for good, each with a way to forget it.
+#[component]
+fn YourSwaps() -> impl IntoView {
+    let state = expect_context::<RwSignal<AppData>>();
+    move || {
+        let swaps: Vec<(String, String)> = state.with(|d| {
+            d.settings
+                .swaps
+                .iter()
+                .map(|(a, b)| (a.clone(), b.clone()))
+                .collect()
+        });
+        (!swaps.is_empty()).then(|| {
+            let rows = swaps
+                .into_iter()
+                .map(|(from, to)| {
+                    let label = format!("{} instead of {}", name(&to), name(&from));
+                    view! {
+                        <li>
+                            <span>{label.clone()}</span>
+                            <button
+                                class="small"
+                                aria-label=format!("Forget swap: {label}")
+                                on:click=move |_| state.update(|d| {
+                                    d.settings.swaps.remove(&from);
+                                })
+                            >
+                                "Forget"
+                            </button>
+                        </li>
+                    }
+                })
+                .collect_view();
+            view! {
+                <div class="swaps">
+                    <h3>"Your swaps"</h3>
+                    <p class="muted hint">"New plans keep these. A forgotten swap leaves your next plan free to choose."</p>
+                    <ul>{rows}</ul>
+                </div>
+            }
+        })
+    }
+}
+
+/// Exercises that can replace the chosen one in the plan for good.
+#[component]
+fn SwapMenu(swapping: RwSignal<Option<String>>, swap_open: RwSignal<bool>) -> impl IntoView {
+    let state = expect_context::<RwSignal<AppData>>();
+    let Some(id) = swapping.get_untracked() else {
+        return ().into_any();
+    };
+    let options = state.with_untracked(|d| {
+        alternatives(&id, &d.settings.equipment)
+            .into_iter()
+            .filter(|e| d.settings.allows(e))
+            .collect::<Vec<_>>()
+    });
+    let none = options.is_empty().then(|| {
+        view! { <p class="muted">"No other exercise for this movement suits your equipment and joints."</p> }
+    });
+    let options = options
+        .into_iter()
+        .map(|alt| {
+            let from = id.clone();
+            view! {
+                <button
+                    class="option"
+                    on:click=move |_| {
+                        state.update(|d| d.swap_in_plan(&from, alt.id));
+                        swap_open.set(false);
+                    }
+                >
+                    <strong>{alt.name}</strong>
+                    <span class="muted">{gear(alt)}</span>
+                </button>
+            }
+        })
+        .collect_view();
+    view! {
+        <h3 class="menu-title">{name(&id)}</h3>
+        <p class="muted">"Replaces it in every session, and in plans made later."</p>
+        {none}
+        <div class="options">{options}</div>
+    }
+    .into_any()
+}
+
+#[component]
+fn PlanView(
+    plan: Plan,
+    settings: Settings,
+    swapping: RwSignal<Option<String>>,
+    swap_open: RwSignal<bool>,
+) -> impl IntoView {
     let volume = plan_volume(&plan.sessions);
     let frequency = plan_frequency(&plan.sessions);
     let warnings = if plan.warnings.is_empty() {
+        let text = if settings.focus.is_empty() {
+            format!(
+                "Every muscle gets {} or more hard sets, at least twice a week.",
+                fmt_sets(f32::from(settings.weekly_sets))
+            )
+        } else {
+            "Every muscle meets its target, focus muscles included, at least twice a week."
+                .to_string()
+        };
         view! {
             <div class="good">
                 <Svg icon=Icon::Check />
-                {format!("Every muscle gets {} or more hard sets, at least twice a week.", fmt_sets(target))}
+                {text}
             </div>
         }
         .into_any()
@@ -190,7 +522,7 @@ fn PlanView(plan: Plan, target: f32) -> impl IntoView {
                 .iter()
                 .map(|pe| {
                     let ex = exercise(&pe.exercise_id);
-                    let name = ex.map_or("Unknown exercise", |e| e.name);
+                    let ex_name = name(&pe.exercise_id);
                     let muscle = ex.map(|e| view! { <span class="chip muscle">{e.primary.name()}</span> });
                     let dose = format!(
                         "{} × {}–{} · RIR {}–{} · rest {}",
@@ -201,13 +533,26 @@ fn PlanView(plan: Plan, target: f32) -> impl IntoView {
                         pe.rir_max,
                         fmt_rest(pe.rest_s)
                     );
+                    let id = pe.exercise_id.clone();
                     view! {
                         <li>
                             <span class="ex-line">
-                                <span>{name}</span>
+                                <span>{ex_name}</span>
                                 {muscle}
                             </span>
-                            <span class="muted">{dose}</span>
+                            <span class="ex-dose">
+                                <span class="muted">{dose}</span>
+                                <button
+                                    class="small"
+                                    aria-label=format!("Swap {ex_name}")
+                                    on:click=move |_| {
+                                        swapping.set(Some(id.clone()));
+                                        swap_open.set(true);
+                                    }
+                                >
+                                    "Swap"
+                                </button>
+                            </span>
                         </li>
                     }
                 })
@@ -228,17 +573,21 @@ fn PlanView(plan: Plan, target: f32) -> impl IntoView {
             }
         })
         .collect_view();
-    // Bars run from 0 to 20 sets (or the target, if higher), with a tick at the target.
-    let scale = target.max(20.0);
+    // Bars run from 0 to 20 sets, the most any target asks for, with a tick at the target.
+    let scale = 20.0;
     let rows = Muscle::ALL
         .iter()
         .map(|&m| {
+            let target = settings.target(m);
             let v = sets(&volume, m);
             let f = frequency.get(&m).copied().unwrap_or(0);
             let ok = v >= target && f >= 2;
             view! {
                 <tr>
-                    <td>{m.name()}</td>
+                    <td>
+                        {m.name()}
+                        {settings.focus.contains(&m).then(|| view! { <small class="muted">" focus"</small> })}
+                    </td>
                     <td>
                         <span class="vcell">
                             <span class="v">{fmt_sets(v)}</span>
@@ -256,13 +605,21 @@ fn PlanView(plan: Plan, target: f32) -> impl IntoView {
             }
         })
         .collect_view();
+    let legend = if settings.focus.is_empty() {
+        format!(
+            "Hard sets per muscle. The tick marks your target of {}.",
+            fmt_sets(f32::from(settings.weekly_sets))
+        )
+    } else {
+        "Hard sets per muscle. The tick marks each muscle's target.".to_string()
+    };
 
     view! {
         {warnings}
         {sessions}
         <section class="card">
             <h3>"Weekly volume"</h3>
-            <p class="muted">{format!("Hard sets per muscle. The tick marks your target of {}.", fmt_sets(target))}</p>
+            <p class="muted">{legend}</p>
             <table class="vol">
                 <thead>
                     <tr>
@@ -313,6 +670,18 @@ fn Rules() -> impl IntoView {
                     "Rest at least 90 s; longer showed no clear extra growth. Heavy strength sets get 3 min. "
                     <a href="https://www.frontiersin.org/articles/10.3389/fspor.2024.1429789/full" target="_blank" rel="noopener">
                         "Singer 2024"
+                    </a>
+                </li>
+                <li>
+                    "The last week of each block is a deload: half the sets, about 10% lighter, 2 more reps in reserve. Athletes deload about every 5–6 weeks. "
+                    <a href="https://doi.org/10.1186/s40798-024-00691-y" target="_blank" rel="noopener">
+                        "Rogerson 2024"
+                    </a>
+                </li>
+                <li>
+                    "A rough day (two poor answers before a session) takes one set off each exercise and keeps the weights. "
+                    <a href="https://doi.org/10.1016/j.jsams.2018.01.012" target="_blank" rel="noopener">
+                        "Knowles 2018"
                     </a>
                 </li>
             </ul>

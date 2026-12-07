@@ -87,6 +87,60 @@ impl Equipment {
     }
 }
 
+/// A joint to spare, say while an old injury settles.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Joint {
+    Shoulders,
+    Elbows,
+    Wrists,
+    LowerBack,
+    Knees,
+}
+
+impl Joint {
+    pub const ALL: [Joint; 5] = [
+        Joint::Shoulders,
+        Joint::Elbows,
+        Joint::Wrists,
+        Joint::LowerBack,
+        Joint::Knees,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Joint::Shoulders => "Shoulders",
+            Joint::Elbows => "Elbows",
+            Joint::Wrists => "Wrists",
+            Joint::LowerBack => "Lower back",
+            Joint::Knees => "Knees",
+        }
+    }
+}
+
+/// Joints an exercise loads most: deep loaded knee bends, heavy hinges and
+/// bent-over rows for the back, pressing overhead or into a deep stretch for
+/// the shoulders, extensions behind the head and straight bars for elbows and
+/// wrists. Machines with an adjustable range are left in.
+pub fn strains(id: &str) -> &'static [Joint] {
+    use Joint::*;
+    match id {
+        "back-squat" => &[Knees, LowerBack],
+        "hack-squat" | "bulgarian-split-squat" | "goblet-squat" | "split-squat" => &[Knees],
+        "deadlift" | "romanian-deadlift" | "db-romanian-deadlift" | "barbell-row" => &[LowerBack],
+        "bench-press"
+        | "db-fly"
+        | "overhead-press"
+        | "db-shoulder-press"
+        | "machine-shoulder-press" => &[Shoulders],
+        "pike-push-up" => &[Shoulders, Wrists],
+        "bench-dip" => &[Shoulders, Elbows, Wrists],
+        "overhead-cable-extension" | "db-overhead-extension" => &[Elbows],
+        "barbell-curl" => &[Elbows, Wrists],
+        "push-up" => &[Wrists],
+        _ => &[],
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Pattern {
     Squat,
@@ -124,6 +178,19 @@ pub struct Exercise {
 
 pub fn exercise(id: &str) -> Option<&'static Exercise> {
     CATALOG.iter().find(|e| e.id == id)
+}
+
+/// Exercises that can stand in for `id`: same movement pattern, doable with
+/// `equipment`, in preference order.
+pub fn alternatives(id: &str, equipment: &[Equipment]) -> Vec<&'static Exercise> {
+    let Some(ex) = exercise(id) else {
+        return Vec::new();
+    };
+    CATALOG
+        .iter()
+        .filter(|e| e.pattern == ex.pattern && e.id != id)
+        .filter(|e| e.equipment.iter().all(|q| equipment.contains(q)))
+        .collect()
 }
 
 const fn compound(
@@ -264,7 +331,57 @@ pub static CATALOG: &[Exercise] = &[
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn joint_strain_names_real_exercises() {
+        let named = [
+            "back-squat",
+            "hack-squat",
+            "bulgarian-split-squat",
+            "goblet-squat",
+            "split-squat",
+            "deadlift",
+            "romanian-deadlift",
+            "db-romanian-deadlift",
+            "barbell-row",
+            "bench-press",
+            "db-fly",
+            "overhead-press",
+            "db-shoulder-press",
+            "machine-shoulder-press",
+            "pike-push-up",
+            "bench-dip",
+            "overhead-cable-extension",
+            "db-overhead-extension",
+            "barbell-curl",
+            "push-up",
+        ];
+        for id in named {
+            assert!(
+                super::exercise(id).is_some(),
+                "{id} is not in the catalogue"
+            );
+            assert!(!super::strains(id).is_empty(), "{id} strains nothing");
+        }
+        let strained = super::CATALOG
+            .iter()
+            .filter(|e| !super::strains(e.id).is_empty())
+            .count();
+        assert_eq!(strained, named.len());
+    }
+
     use super::*;
+
+    #[test]
+    fn alternatives_share_the_pattern_and_fit_the_equipment() {
+        let alts = alternatives("bench-press", &[Equipment::Dumbbell, Equipment::Bench]);
+        let ids: Vec<_> = alts.iter().map(|e| e.id).collect();
+        assert_eq!(ids, ["incline-db-press", "db-bench-press", "push-up"]);
+        assert!(alternatives("nope", &Equipment::ALL).is_empty());
+        // Every exercise has at least one bodyweight-or-full-gym stand-in.
+        for e in CATALOG {
+            assert!(!alternatives(e.id, &Equipment::ALL).is_empty() || e.id == "leg-extension");
+        }
+    }
 
     #[test]
     fn ids_are_unique_and_resolvable() {

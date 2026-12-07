@@ -18,7 +18,10 @@ test('logs a session and moves to the next one', async ({ page }) => {
   expect(saved.logs[0].exercises).toHaveLength(1);
   expect(saved.logs[0].exercises[0].sets.map((s) => s.reps)).toEqual([10, 9, 8]);
   expect(saved.next_session).toBe(1);
-  await expect(page.locator('section.card.next h2')).toContainText('Lower A');
+  // The summary stands alone; the next session shows after Done.
+  await expect(page.locator('section.next')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Done' }).click();
+  await expect(page.locator('section.next h2')).toContainText('Lower A');
 });
 
 test('inputs take comma decimals and ignore junk', async ({ page }) => {
@@ -52,12 +55,15 @@ test('typing never loses focus or characters', async ({ page }) => {
   await expect.poll(async () => (await firstSets(page))[0].weight_kg).toBe(102.5);
 });
 
-test('a set needs reps before it can be ticked', async ({ page }) => {
+test('reps start at the target, and a set with the reps cleared cannot be ticked', async ({ page }) => {
   await startSession(page, 'Upper A');
+  // First time on the lift: the bottom of the 6–10 range.
+  await expect(page.getByLabel('Reps', { exact: true }).first()).toHaveValue('6');
+  await page.getByLabel('Reps', { exact: true }).first().fill('');
   await page.getByRole('button', { name: 'Mark set done' }).first().click();
   await expect(page.getByLabel('Reps', { exact: true }).first()).toBeFocused();
   await expect(page.locator('.set.done')).toHaveCount(0);
-  await expect(page.locator('.rest')).toHaveCount(0);
+  await expect(page.locator('section.wk-tag h2')).toHaveText('Bench Press');
   expect((await firstSets(page))[0].done).toBe(false);
 });
 
@@ -102,7 +108,7 @@ test('finishing with nothing done saves nothing and keeps the rotation', async (
   const saved = await stored(page);
   expect(saved.logs).toHaveLength(0);
   expect(saved.next_session).toBe(0);
-  await expect(page.locator('section.card.next h2')).toContainText('Upper A');
+  await expect(page.locator('section.next h2')).toContainText('Upper A');
 });
 
 test('discarding needs a second tap', async ({ page }) => {
@@ -126,7 +132,8 @@ test('rotation wraps back to the first session', async ({ page }) => {
     await page.getByRole('button', { name: 'Finish workout' }).click();
   }
   expect((await stored(page)).next_session).toBe(0);
-  await expect(page.locator('section.card.next h2')).toContainText('Full Body A');
+  await page.getByRole('button', { name: 'Done' }).click();
+  await expect(page.locator('section.next h2')).toContainText('Full Body A');
 });
 
 test('any session can be started, and weights pre-fill from last time', async ({ page }) => {
@@ -134,11 +141,15 @@ test('any session can be started, and weights pre-fill from last time', async ({
   await logSet(page, 0, { kg: 80, reps: 8, rir: 2 });
   await logSet(page, 1, { kg: 80, reps: 7, rir: 1 });
   await page.getByRole('button', { name: 'Finish workout' }).click();
+  await page.getByRole('button', { name: 'Done' }).click();
   await startSession(page, 'Upper A');
-  await expect(page.locator('.last').first()).toHaveText('Last time: 80 kg × 8, 80 kg × 7');
-  const kg = page.locator('main section.card').first().getByLabel('Weight in kg');
+  const card = page.locator('main section.ex-card').first();
+  await expect(card.locator('.prev')).toHaveText(['80 × 8', '80 × 7', '–']);
+  const kg = card.getByLabel('Weight in kg');
   await expect(kg.nth(0)).toHaveValue('80');
   await expect(kg.nth(2)).toHaveValue('80');
+  // 7 was inside the range, so every set aims one rep above the first set's 8.
+  await expect(card.getByLabel('Reps', { exact: true }).nth(0)).toHaveValue('9');
   await page.getByRole('button', { name: 'Finish workout' }).click();
   // Starting the last session out of order still moves the rotation on from it.
   await startSession(page, 'Lower B');
@@ -153,13 +164,12 @@ test('finishing shows a summary, and a heavier lift counts as a record', async (
   await logSet(page, 1, { kg: 60, reps: 8, rir: 2 });
   await page.getByRole('button', { name: 'Finish workout' }).click();
   const summary = page.locator('section.summary');
-  const tile = (label) => summary.locator('.tile', { hasText: label }).locator('.v');
   await expect(summary.getByRole('heading', { name: 'Workout complete' })).toBeVisible();
-  await expect(summary).toContainText('Upper A · your 1st workout');
-  await expect(tile('Sets')).toHaveText('2');
-  await expect(tile('Kg lifted')).toHaveText('960');
-  // A first attempt has nothing to beat.
-  await expect(tile('Records')).toHaveText('0');
+  // A first attempt has nothing to beat: the Tag prints what was lifted.
+  await expect(summary.locator('.tag-num')).toHaveText('960 kg');
+  await expect(summary.locator('.tag-sub')).toHaveText('Upper A · your 1st workout');
+  // Zero minutes is left out of the line.
+  await expect(summary.locator('.summary-line')).toHaveText('2 sets');
   await expect(summary.locator('ul.prs')).toHaveCount(0);
   await summary.getByRole('button', { name: 'Done' }).click();
   await expect(summary).toHaveCount(0);
@@ -167,8 +177,10 @@ test('finishing shows a summary, and a heavier lift counts as a record', async (
   await startSession(page, 'Upper A');
   await logSet(page, 0, { kg: 65, reps: 8, rir: 2 });
   await page.getByRole('button', { name: 'Finish workout' }).click();
-  await expect(summary).toContainText('your 2nd workout');
-  await expect(tile('Records')).toHaveText('1');
+  // A record takes the Tag: the set that beat it.
+  await expect(summary.locator('.tag-num')).toHaveText('65 kg × 8');
+  await expect(summary.locator('.tag-sub')).toHaveText('Bench Press · new record');
+  await expect(summary.locator('.summary-line')).toHaveText('Upper A · your 2nd workout · 1 set · 520 kg');
   await expect(summary.locator('ul.prs li')).toHaveText(/Bench Press\s*est\. max 87 kg/);
 });
 
@@ -201,7 +213,8 @@ test.describe('auto progression', () => {
     await startSession(page, 'Upper A');
     for (let i = 0; i < 3; i++) await logSet(page, i, { kg: 60, reps: 10, rir: 2 });
     await page.getByRole('button', { name: 'Finish workout' }).click();
-    await expect(page.locator('section.card.next')).toBeVisible();
+    await page.getByRole('button', { name: 'Done' }).click();
+    await expect(page.locator('section.next')).toBeVisible();
     await startSession(page, 'Upper A');
     await expect(page.getByLabel('Weight in kg').first()).toHaveValue('62.5');
     await expect(firstTarget(page)).toHaveText('Target: 62.5 kg × 6. Up 2.5 kg: every set reached 10 last time.');
@@ -226,7 +239,7 @@ test.describe('auto progression', () => {
       exercises: [{ planned: bench, sets: [{ weight_kg: 60, reps: 8, rir: 2, done: true }] }],
     }];
     await seed(page, saved);
-    await tab(page, 'Workout');
-    await expect(page.locator('section.card.next ul.preview li').first()).toContainText('3 × 9 · 60 kg');
+    await tab(page, 'Today');
+    await expect(page.locator('section.next ul.preview li').first()).toContainText('3 × 9 · 60 kg');
   });
 });

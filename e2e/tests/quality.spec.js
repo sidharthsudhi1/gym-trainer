@@ -1,11 +1,15 @@
 import AxeBuilder from '@axe-core/playwright';
-import { test, expect, open, tab, makePlan, stored, seed, startSession, logSet, DAY } from './helpers.js';
+import { test, expect, open, tab, settings, makePlan, stored, seed, startSession, logSet, DAY } from './helpers.js';
 
-/** Waits for running animations to end (infinite ones, like the shimmer, are skipped). */
+/** Waits for running animations to end (infinite ones, like the shimmer, are skipped).
+    One cancelled because its element left the page counts as ended. */
 const settle = (page) =>
   page.evaluate(() =>
     Promise.all(
-      document.getAnimations().filter((a) => a.effect.getComputedTiming().endTime !== Infinity).map((a) => a.finished),
+      document
+        .getAnimations()
+        .filter((a) => a.effect.getComputedTiming().endTime !== Infinity)
+        .map((a) => a.finished.catch(() => {})),
     ),
   );
 
@@ -40,21 +44,60 @@ test.describe('accessibility (Chromium)', () => {
         }
       };
       await scan('plan');
-      await startSession(page, 'Full Body A');
+      await page.getByRole('button', { name: 'Edit', exact: true }).click();
+      await page.getByRole('button', { name: 'More options' }).click();
+      await page.getByLabel('Knees').check();
+      await page.getByLabel('Chest', { exact: true }).check();
+      await scan('setup with focus and spared joints');
+      await page.getByRole('button', { name: 'Hide' }).click();
+      await page.getByRole('button', { name: /^Swap / }).first().click();
+      await scan('swap sheet');
+      await page.getByRole('dialog', { name: 'Swap exercise' }).getByRole('button', { name: 'Close' }).click();
+      await tab(page, 'Today');
+      await page.getByRole('button', { name: 'Start workout' }).click();
+      const check = page.getByRole('dialog', { name: 'How do you feel?' });
+      await check.getByRole('button', { name: 'Poor' }).click();
+      await check.getByRole('button', { name: 'Low' }).click();
+      await scan('readiness check');
+      await check.getByRole('button', { name: 'Start workout' }).click();
       await logSet(page, 0, { kg: 60, reps: 8, rir: 2 });
+      const rested = await page.evaluate(() => Date.now());
       await scan('workout, resting');
       // axe skips symbols like ✓, so check the ticked state by hand (WCAG 1.4.11: 3:1).
       expect(await contrast(page, '.set.done .tick')).toBeGreaterThanOrEqual(3);
-      await page.clock.fastForward(130_000);
-      await expect(page.locator('.rest.over')).toBeVisible();
+      // Just past the 2:00 rest, inside the 3 s of GO, however long the scan took.
+      await page.clock.fastForward(rested + 121_000 - (await page.evaluate(() => Date.now())));
+      await expect(page.locator('section.wk-tag.go')).toBeVisible();
       await scan('workout, rest over');
+      await page.getByRole('button', { name: /^Set 2,/ }).first().click();
+      await scan('set type sheet');
+      await page.getByRole('dialog', { name: 'Set type' }).getByRole('button', { name: 'Close' }).click();
+      await page.getByRole('button', { name: /^Options for/ }).first().click();
+      await scan('exercise options sheet');
+      await page.getByRole('dialog', { name: 'Exercise options' }).getByRole('button', { name: 'Close' }).click();
+      await page.locator('summary', { hasText: 'How to do it' }).first().click();
+      await scan('form cues');
+      await page.getByRole('button', { name: 'Minimise workout' }).click();
+      await scan('workout minimised');
+      await page.locator('.wk-mini').click();
       await page.getByRole('button', { name: 'Finish workout' }).click();
-      await expect(page.locator('section.summary .tile').first()).toBeVisible();
+      await expect(page.locator('section.summary .tag')).toBeVisible();
       await scan('workout summary');
       await tab(page, 'Progress');
-      await page.locator('details summary').first().click();
-      await scan('progress');
-      await tab(page, 'Data');
+      await scan('progress overview');
+      await page.getByRole('button', { name: /^Edit / }).first().click();
+      await scan('edit workout sheet');
+      await page.getByRole('dialog', { name: 'Edit workout' }).getByRole('button', { name: 'Close' }).click();
+      await page.getByRole('button', { name: 'Lifts', exact: true }).click();
+      await page.locator('button.lift').first().click();
+      await scan('lift page');
+      await page.getByRole('button', { name: 'Body', exact: true }).click();
+      for (const kg of ['80.5', '80']) {
+        await page.getByLabel('Value in kg').fill(kg);
+        await page.getByRole('button', { name: 'Add', exact: true }).click();
+      }
+      await scan('body');
+      await settings(page);
       const backup = JSON.stringify(await stored(page));
       await page.locator('input[type=file]').setInputFiles({ name: 'b.json', mimeType: 'application/json', buffer: Buffer.from(backup) });
       await expect(page.getByRole('button', { name: 'Replace' })).toBeVisible();
@@ -65,7 +108,7 @@ test.describe('accessibility (Chromium)', () => {
 
   test('keyboard reaches export and import', async ({ page }) => {
     await open(page);
-    await tab(page, 'Data');
+    await settings(page);
     const reached = [];
     for (let i = 0; i < 12; i++) {
       await page.keyboard.press('Tab');
@@ -89,16 +132,27 @@ test('no sideways scrolling or clipped entries from 320 px to desktop', async ({
   await page.getByLabel('Weight in kg').first().fill('102.5');
   for (const width of [320, 360, 390, 768, 1280]) {
     await page.setViewportSize({ width, height: 800 });
-    for (const name of ['Plan', 'Workout', 'Progress', 'Coach', 'Data']) {
-      await tab(page, name);
+    for (const name of ['Program', 'Today', 'Progress', 'Coach', 'Settings']) {
+      if (name === 'Settings') await settings(page);
+      else await tab(page, name);
       const overflow = await page.evaluate(
         () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
       );
       expect(overflow, `${name} at ${width}px`).toBeLessThanOrEqual(0);
     }
-    await tab(page, 'Workout');
+    await tab(page, 'Today');
+    await page.locator('.wk-mini').click();
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    expect(overflow, `workout at ${width}px`).toBeLessThanOrEqual(0);
     const clipped = await page.getByLabel('Weight in kg').first().evaluate((el) => el.scrollWidth > el.clientWidth);
     expect(clipped, `"102.5" clipped at ${width}px`).toBe(false);
+    // The options button stays on the exercise's title row.
+    const head = page.locator('main section.ex-card .ex-head').first();
+    const [title, more] = await Promise.all([
+      head.locator('h3').boundingBox(),
+      head.getByRole('button', { name: /^Options for/ }).boundingBox(),
+    ]);
+    expect(more.y, `options button wrapped at ${width}px`).toBeLessThan(title.y + title.height);
   }
 });
 
@@ -132,7 +186,7 @@ test.describe('performance (Chromium, phone-speed CPU)', () => {
 
     const t0 = Date.now();
     await page.reload();
-    await expect(page.locator('nav.tabs button')).toHaveCount(5);
+    await expect(page.locator('nav.tabs button')).toHaveCount(4);
     const loadMs = Date.now() - t0;
 
     await startSession(page, 'Upper A');
@@ -151,7 +205,7 @@ test.describe('performance (Chromium, phone-speed CPU)', () => {
 
     const t1 = Date.now();
     await tab(page, 'Progress');
-    await expect(page.locator('details').first()).toBeVisible();
+    await expect(page.locator('ul.workouts li').first()).toBeVisible();
     const progressMs = Date.now() - t1;
 
     const perWorkout = chars / workouts;
@@ -194,6 +248,6 @@ test.describe('motion', () => {
     await finish.click();
     await expect(page.locator('section.summary')).toBeVisible();
     await expect(page.locator('.confetti')).toHaveCount(0);
-    expect(await page.locator('.tile', { hasText: 'Sets' }).locator('.v').textContent()).toBe(String(rows));
+    await expect(page.locator('.summary-line')).toContainText(`${rows} sets`);
   });
 });

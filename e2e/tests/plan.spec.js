@@ -1,4 +1,4 @@
-import { test, expect, open, tab, makePlan, stored, startSession } from './helpers.js';
+import { test, expect, open, tab, settings, makePlan, stored, startSession } from './helpers.js';
 
 const BODYWEIGHT = [
   'split-squat', 'single-leg-rdl', 'glute-bridge', 'slider-leg-curl', 'push-up',
@@ -8,12 +8,12 @@ const BODYWEIGHT = [
 test('first run shows the setup and empty states', async ({ page }) => {
   await open(page);
   await expect(page.getByRole('heading', { name: 'Your setup' })).toBeVisible();
-  await expect(page.locator('nav.tabs button.active')).toHaveText('Plan');
-  await tab(page, 'Workout');
-  await expect(page.getByText('No plan yet. Make one in the Plan tab.')).toBeVisible();
+  await expect(page.locator('nav.tabs button.active')).toHaveText('Program');
+  await tab(page, 'Today');
+  await expect(page.getByText('No plan yet. Make one in the Program tab.')).toBeVisible();
   await tab(page, 'Progress');
   await expect(page.getByText('Finish a workout to see history here.')).toBeVisible();
-  await tab(page, 'Data');
+  await settings(page);
   await expect(page.getByText('No backup yet.')).toBeVisible();
   const saved = await stored(page);
   expect(saved.version).toBe(1);
@@ -96,7 +96,7 @@ test('settings survive a reload', async ({ page }) => {
   await open(page);
   await makePlan(page, { goal: 'strength', days: 5, minutes: 75, sets: 15, equipment: ['Barbell', 'Bench'] });
   await page.reload();
-  await tab(page, 'Plan');
+  await tab(page, 'Program');
   await expect(page.getByLabel('Goal')).toHaveValue('strength');
   await expect(page.getByLabel('Days per week')).toHaveValue('5');
   await expect(page.getByLabel('Session length')).toHaveValue('75');
@@ -114,7 +114,8 @@ test('a new plan resets the rotation but keeps the workout in progress', async (
   const saved = await stored(page);
   expect(saved.next_session).toBe(0);
   expect(saved.active.session_name).toBe('Lower A');
-  await tab(page, 'Workout');
+  await tab(page, 'Today');
+  await page.getByRole('button', { name: 'Resume workout' }).click();
   await expect(page.locator('h2.page')).toHaveText('Lower A');
 });
 
@@ -132,10 +133,10 @@ test('the setup folds away once there is a plan, and opens again to edit', async
   await expect(page.getByRole('button', { name: 'Hide' })).toHaveAttribute('aria-expanded', 'true');
 });
 
-test('with no plan, the Workout tab offers a way to make one', async ({ page }) => {
+test('with no plan, the Today tab offers a way to make one', async ({ page }) => {
   await open(page);
-  await tab(page, 'Workout');
+  await tab(page, 'Today');
   await page.getByRole('button', { name: 'Make a plan' }).click();
-  await expect(page.locator('nav.tabs button.active')).toHaveText('Plan');
+  await expect(page.locator('nav.tabs button.active')).toHaveText('Program');
   await expect(page.locator('nav.tabs button.active')).toHaveAttribute('aria-current', 'page');
 });

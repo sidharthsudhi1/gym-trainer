@@ -26,6 +26,7 @@ fn set(weight_kg: f32, reps: u8, rir: Option<u8>, done: bool) -> SetLog {
         reps,
         rir,
         done,
+        ..SetLog::default()
     }
 }
 
@@ -39,8 +40,13 @@ fn workout(started_ms: i64, exercises: Vec<(&str, Vec<SetLog>)>) -> WorkoutLog {
             .map(|(id, sets)| ExerciseLog {
                 planned: planned(id),
                 sets,
+                note: String::new(),
+                swapped_from: None,
             })
             .collect(),
+        readiness: None,
+        deload: false,
+        edited_ms: 0,
     }
 }
 
@@ -90,7 +96,7 @@ fn malformed_backups_are_rejected() {
 fn backup_with_history_and_active_workout_round_trips() {
     let mut data = with_plan(5);
     for day in 0..5 {
-        data.start_workout(day, i64::from(day as u8) * 86_400_000);
+        data.start_workout(day, i64::from(day as u8) * 86_400_000, 0, None);
         let w = data.active.as_mut().unwrap();
         for e in &mut w.exercises {
             for (i, s) in e.sets.iter_mut().enumerate() {
@@ -99,7 +105,7 @@ fn backup_with_history_and_active_workout_round_trips() {
         }
         data.finish_workout();
     }
-    data.start_workout(0, 10 * 86_400_000);
+    data.start_workout(0, 10 * 86_400_000, 0, None);
     data.last_backup_ms = Some(123);
     assert_eq!(AppData::from_json(&data.to_json()).unwrap(), data);
 }
@@ -109,7 +115,7 @@ fn backup_with_history_and_active_workout_round_trips() {
 #[test]
 fn rotation_wraps_after_the_last_session() {
     let mut data = with_plan(3);
-    data.start_workout(2, 0);
+    data.start_workout(2, 0, 0, None);
     data.active.as_mut().unwrap().exercises[0].sets[0] = set(50.0, 8, None, true);
     data.finish_workout();
     assert_eq!(data.next_session, 0);
@@ -118,10 +124,10 @@ fn rotation_wraps_after_the_last_session() {
 #[test]
 fn starting_a_missing_session_does_nothing() {
     let mut data = with_plan(2);
-    data.start_workout(9, 0);
+    data.start_workout(9, 0, 0, None);
     assert!(data.active.is_none());
     let mut empty = AppData::default();
-    empty.start_workout(0, 0);
+    empty.start_workout(0, 0, 0, None);
     assert!(empty.active.is_none());
 }
 
@@ -136,7 +142,7 @@ fn finishing_with_nothing_active_does_nothing() {
 #[test]
 fn finishing_after_the_plan_shrank_does_not_panic() {
     let mut data = with_plan(6);
-    data.start_workout(5, 0);
+    data.start_workout(5, 0, 0, None);
     data.active.as_mut().unwrap().exercises[0].sets[0] = set(40.0, 10, None, true);
     data.plan = Some(generate(&Settings {
         days: 2,
@@ -150,7 +156,7 @@ fn finishing_after_the_plan_shrank_does_not_panic() {
 #[test]
 fn unfinished_sets_are_not_logged() {
     let mut data = with_plan(4);
-    data.start_workout(0, 0);
+    data.start_workout(0, 0, 0, None);
     let w = data.active.as_mut().unwrap();
     w.exercises[0].sets[0] = set(60.0, 8, None, true);
     w.exercises[0].sets[1] = set(60.0, 8, None, false);

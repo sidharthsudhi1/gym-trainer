@@ -53,11 +53,12 @@ pub fn plan_frequency(sessions: &[Session]) -> BTreeMap<Muscle, u8> {
 }
 
 /// Volume from completed sets in workouts started at or after `since_ms`.
+/// Warm-ups don't count.
 pub fn logged_volume(logs: &[WorkoutLog], since_ms: i64) -> Volume {
     let mut volume = Volume::new();
     for workout in logs.iter().filter(|w| w.started_ms >= since_ms) {
         for e in &workout.exercises {
-            let done = e.sets.iter().filter(|s| s.done).count() as f32;
+            let done = e.sets.iter().filter(|s| s.done && s.counts()).count() as f32;
             if let Some(ex) = exercise(&e.planned.exercise_id) {
                 add(&mut volume, ex, done);
             }
@@ -97,6 +98,7 @@ mod tests {
             reps: 8,
             rir: Some(2),
             done: true,
+            ..SetLog::default()
         };
         WorkoutLog {
             started_ms,
@@ -105,7 +107,12 @@ mod tests {
             exercises: vec![ExerciseLog {
                 planned,
                 sets: vec![set; done_sets],
+                note: String::new(),
+                swapped_from: None,
             }],
+            readiness: None,
+            deload: false,
+            edited_ms: 0,
         }
     }
 

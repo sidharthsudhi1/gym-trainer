@@ -7,10 +7,18 @@
 //! - Sets end 0-3 reps short of failure. Failure is not required (Refalo 2023).
 //! - Strength: heavy main lifts (about 80%+ of 1RM) for 2-3 sets (ACSM 2026).
 //! - Rest at least 90 s. No clear extra growth beyond that (Singer 2024).
+//!
+//! The athlete can also pick focus muscles (a higher target), joints to spare
+//! (exercises that load them most are left out) and exercises swapped for good.
 
-use crate::catalog::{CATALOG, Equipment, Exercise, Muscle, Pattern, exercise};
-use crate::volume::{fmt_sets, plan_frequency, plan_volume, sets};
+use crate::block::DEFAULT_BLOCK_WEEKS;
+use crate::catalog::{CATALOG, Equipment, Exercise, Joint, Muscle, Pattern, exercise, strains};
+use crate::volume::{Volume, fmt_sets, plan_frequency, plan_volume, sets};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+/// Extra weekly sets for a focus muscle, within the 20-set ceiling.
+pub const FOCUS_EXTRA: u8 = 4;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Goal {
@@ -28,6 +36,72 @@ pub struct Settings {
     /// Weekly hard-set target per muscle, 10 to 20.
     pub weekly_sets: u8,
     pub equipment: Vec<Equipment>,
+    /// Muscles to bring up: their weekly target is higher.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub focus: Vec<Muscle>,
+    /// Joints to spare: the exercises that load them most are left out.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub spare: Vec<Joint>,
+    /// Exercises swapped for good: plans use the value instead of the key.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub swaps: BTreeMap<String, String>,
+    /// Weeks in a training block, the deload week included.
+    #[serde(
+        default = "default_block_weeks",
+        skip_serializing_if = "is_default_block"
+    )]
+    pub block_weeks: u8,
+}
+
+fn default_block_weeks() -> u8 {
+    DEFAULT_BLOCK_WEEKS
+}
+
+fn is_default_block(weeks: &u8) -> bool {
+    *weeks == DEFAULT_BLOCK_WEEKS
+}
+
+fn is_zero(n: &i64) -> bool {
+    *n == 0
+}
+
+impl Settings {
+    /// Weekly hard-set target for `m`: focus muscles aim higher, up to 20.
+    pub fn target(&self, m: Muscle) -> f32 {
+        let base = self.weekly_sets.clamp(10, 20);
+        if self.focus.contains(&m) {
+            f32::from((base + FOCUS_EXTRA).min(20))
+        } else {
+            f32::from(base)
+        }
+    }
+
+    /// Doable with the equipment, and easy on the joints being spared.
+    pub fn allows(&self, e: &Exercise) -> bool {
+        e.equipment.iter().all(|q| self.equipment.contains(q))
+            && !strains(e.id).iter().any(|j| self.spare.contains(j))
+    }
+
+    /// Remembers that `from` is swapped for `to` for good. An earlier swap
+    /// that led to `from` now leads to `to`.
+    pub fn record_swap(&mut self, from: &str, to: &str) {
+        for v in self.swaps.values_mut() {
+            if v == from {
+                *v = to.to_string();
+            }
+        }
+        self.swaps.insert(from.to_string(), to.to_string());
+        self.swaps.retain(|k, v| k != v);
+    }
+
+    /// `ex`, or what it was swapped for, if that is still allowed.
+    fn swapped(&self, ex: &'static Exercise) -> &'static Exercise {
+        self.swaps
+            .get(ex.id)
+            .and_then(|to| exercise(to))
+            .filter(|to| self.allows(to))
+            .unwrap_or(ex)
+    }
 }
 
 impl Default for Settings {
@@ -39,6 +113,10 @@ impl Default for Settings {
             session_minutes: 60,
             weekly_sets: 10,
             equipment: Equipment::ALL.to_vec(),
+            focus: Vec::new(),
+            spare: Vec::new(),
+            swaps: BTreeMap::new(),
+            block_weeks: DEFAULT_BLOCK_WEEKS,
         }
     }
 }
@@ -88,6 +166,10 @@ pub struct Plan {
     pub sessions: Vec<Session>,
     /// Targets the plan could not meet with the given days, time and equipment.
     pub warnings: Vec<String>,
+    /// Week number (Mondays since 1970) the first training block began.
+    /// 0 for a plan made before blocks existed.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub start_week: i64,
 }
 
 /// "1:30" style.
@@ -229,18 +311,13 @@ fn split(days: u8) -> Vec<Day> {
 
 /// Picks the exercise for a slot. Hypertrophy rotates variations across the
 /// week. Strength keeps the barbell main lift on A and C days and varies on B days.
-fn pick(
-    pattern: Pattern,
-    equipment: &[Equipment],
-    goal: Goal,
-    variant: usize,
-) -> Option<&'static Exercise> {
+fn pick(pattern: Pattern, settings: &Settings, variant: usize) -> Option<&'static Exercise> {
     let fits: Vec<&'static Exercise> = CATALOG
         .iter()
-        .filter(|e| e.pattern == pattern && e.equipment.iter().all(|q| equipment.contains(q)))
+        .filter(|e| e.pattern == pattern && settings.allows(e))
         .collect();
     let main = fits.iter().copied().find(|e| e.main_lift);
-    if let (Goal::Strength, Some(main)) = (goal, main) {
+    if let (Goal::Strength, Some(main)) = (settings.goal, main) {
         let others: Vec<&'static Exercise> =
             fits.iter().copied().filter(|e| !e.main_lift).collect();
         if variant.is_multiple_of(2) || others.is_empty() {
@@ -256,9 +333,29 @@ fn pick(
 }
 
 pub fn generate(settings: &Settings) -> Plan {
+    let sessions = build(settings, &split(settings.days), &Volume::new());
+    let warnings = warnings(&sessions, settings);
+    Plan {
+        sessions,
+        warnings,
+        start_week: 0,
+    }
+}
+
+/// `n` sessions for the rest of a week that changed. Sets already done this
+/// week (`done`) count toward the targets, so the new sessions make up what
+/// is missing. One session is full body.
+pub fn rest_of_week(settings: &Settings, n: u8, done: &Volume) -> Vec<Session> {
+    let days = if n <= 1 {
+        vec![Day::FullBody]
+    } else {
+        split(n)
+    };
+    build(settings, &days, done)
+}
+
+fn build(settings: &Settings, days: &[Day], done: &Volume) -> Vec<Session> {
     let cap = u32::from(settings.session_minutes.clamp(30, 120)) * 60;
-    let target = f32::from(settings.weekly_sets.clamp(10, 20));
-    let days = split(settings.days);
 
     // 1. Lay out every session at minimum sets. Drop the lowest-priority
     //    slots if even that runs past the session length.
@@ -275,7 +372,7 @@ pub fn generate(settings: &Settings) -> Plan {
         let mut exercises = Vec::new();
         let mut maxes = Vec::new();
         for pattern in day.slots(variant) {
-            let Some(ex) = pick(pattern, &settings.equipment, settings.goal, variant) else {
+            let Some(ex) = pick(pattern, settings, variant).map(|ex| settings.swapped(ex)) else {
                 continue;
             };
             let rx = prescription(settings.goal, ex);
@@ -301,27 +398,28 @@ pub fn generate(settings: &Settings) -> Plan {
 
     // 2. Add one set at a time to the muscle furthest below target, large
     //    muscles first, until every target is met or no session has time left.
-    while let Some((si, ei)) = next_set(&sessions, &max_sets, target, cap) {
+    //    Focus muscles go first.
+    while let Some((si, ei)) = next_set(&sessions, &max_sets, settings, cap, done) {
         sessions[si].exercises[ei].sets += 1;
     }
-
-    let warnings = warnings(&sessions, target);
-    Plan { sessions, warnings }
+    sessions
 }
 
 fn next_set(
     sessions: &[Session],
     max_sets: &[Vec<u8>],
-    target: f32,
+    settings: &Settings,
     cap: u32,
+    done: &Volume,
 ) -> Option<(usize, usize)> {
     let volume = plan_volume(sessions);
     let mut needy: Vec<(Muscle, f32)> = Muscle::ALL
         .iter()
-        .map(|&m| (m, target - sets(&volume, m)))
+        .map(|&m| (m, settings.target(m) - sets(&volume, m) - sets(done, m)))
         .filter(|&(_, gap)| gap > 0.0)
         .collect();
-    needy.sort_by(|a, b| a.0.tier().cmp(&b.0.tier()).then(b.1.total_cmp(&a.1)));
+    let rank = |m: Muscle| (!settings.focus.contains(&m), m.tier());
+    needy.sort_by(|a, b| rank(a.0).cmp(&rank(b.0)).then(b.1.total_cmp(&a.1)));
     needy
         .iter()
         .find_map(|&(m, _)| best_slot(sessions, max_sets, m, cap))
@@ -355,11 +453,12 @@ fn best_slot(
     best.map(|(_, slot)| slot)
 }
 
-fn warnings(sessions: &[Session], target: f32) -> Vec<String> {
+fn warnings(sessions: &[Session], settings: &Settings) -> Vec<String> {
     let volume = plan_volume(sessions);
     let frequency = plan_frequency(sessions);
     let mut out = Vec::new();
     for m in Muscle::ALL {
+        let target = settings.target(m);
         let v = sets(&volume, m);
         if v < target {
             out.push(format!(
@@ -418,6 +517,32 @@ mod tests {
             );
             assert_eq!(plan.sessions.len(), usize::from(days));
         }
+    }
+
+    #[test]
+    fn the_rest_of_a_week_has_the_sessions_asked_for_within_the_time_cap() {
+        let mut done = Volume::new();
+        done.insert(Muscle::Chest, 6.0);
+        for goal in [Goal::Hypertrophy, Goal::Strength] {
+            for n in 1..=6 {
+                let s = settings(goal, 4, 45);
+                let sessions = rest_of_week(&s, n, &done);
+                assert_eq!(sessions.len(), usize::from(n));
+                for session in &sessions {
+                    assert!(!session.exercises.is_empty());
+                    assert!(
+                        session.seconds() <= 45 * 60,
+                        "{} takes {} min",
+                        session.name,
+                        session.minutes()
+                    );
+                }
+            }
+        }
+        // Sets already done count: chest needs fewer than with nothing done.
+        let s = Settings::default();
+        let chest = |done: &Volume| sets(&plan_volume(&rest_of_week(&s, 2, done)), Muscle::Chest);
+        assert!(chest(&done) < chest(&Volume::new()));
     }
 
     #[test]
@@ -494,5 +619,90 @@ mod tests {
             .map(|s| s.exercises[0].exercise_id.as_str())
             .collect();
         assert_eq!(squats, ["back-squat", "leg-press", "hack-squat"]);
+    }
+
+    fn ids(plan: &Plan) -> Vec<&str> {
+        plan.sessions
+            .iter()
+            .flat_map(|s| &s.exercises)
+            .map(|pe| pe.exercise_id.as_str())
+            .collect()
+    }
+
+    #[test]
+    fn focus_muscles_get_more_sets_and_a_higher_target() {
+        let plain = Settings::default();
+        let focus = Settings {
+            focus: vec![Muscle::Chest],
+            ..Settings::default()
+        };
+        assert_eq!(focus.target(Muscle::Chest), 14.0);
+        assert_eq!(focus.target(Muscle::Back), 10.0);
+        let chest = |s: &Settings| sets(&plan_volume(&generate(s).sessions), Muscle::Chest);
+        assert!(chest(&focus) >= 14.0, "chest got {}", chest(&focus));
+        assert!(chest(&focus) > chest(&plain));
+        // The ceiling stays at 20.
+        let high = Settings {
+            weekly_sets: 18,
+            ..focus
+        };
+        assert_eq!(high.target(Muscle::Chest), 20.0);
+    }
+
+    #[test]
+    fn spared_joints_leave_out_the_exercises_that_load_them() {
+        for joint in Joint::ALL {
+            let s = Settings {
+                spare: vec![joint],
+                ..Settings::default()
+            };
+            for id in ids(&generate(&s)) {
+                assert!(!strains(id).contains(&joint), "{id} strains {joint:?}");
+            }
+        }
+        // Sparing the knees with no machines leaves no squat, and the plan says so.
+        let s = Settings {
+            spare: vec![Joint::Knees],
+            equipment: vec![Equipment::Barbell, Equipment::Dumbbell, Equipment::Bench],
+            ..Settings::default()
+        };
+        let plan = generate(&s);
+        assert!(
+            plan.warnings.iter().any(|w| w.starts_with("Quads:")),
+            "{:?}",
+            plan.warnings
+        );
+    }
+
+    #[test]
+    fn swaps_for_good_survive_a_new_plan() {
+        let mut s = Settings::default();
+        assert!(ids(&generate(&s)).contains(&"bench-press"));
+        s.record_swap("bench-press", "db-bench-press");
+        let plan = generate(&s);
+        let plan = ids(&plan);
+        assert!(!plan.contains(&"bench-press") && plan.contains(&"db-bench-press"));
+        // Swapping again follows the chain, and swapping back clears it.
+        s.record_swap("db-bench-press", "machine-chest-press");
+        assert_eq!(
+            s.swaps.get("bench-press").map(String::as_str),
+            Some("machine-chest-press")
+        );
+        s.record_swap("machine-chest-press", "bench-press");
+        assert_eq!(s.swaps.get("bench-press"), None);
+        // A swap to an exercise the equipment no longer allows is ignored.
+        let mut s = Settings::default();
+        s.record_swap("bench-press", "machine-chest-press");
+        s.equipment.retain(|e| *e != Equipment::Machine);
+        assert!(!ids(&generate(&s)).contains(&"machine-chest-press"));
+    }
+
+    #[test]
+    fn settings_from_before_these_options_still_load_and_keep_their_format() {
+        let old = r#"{"goal":"Hypertrophy","days":4,"session_minutes":60,"weekly_sets":10,"equipment":["Barbell"]}"#;
+        let s: Settings = serde_json::from_str(old).unwrap();
+        assert_eq!(s.block_weeks, DEFAULT_BLOCK_WEEKS);
+        assert!(s.focus.is_empty() && s.spare.is_empty() && s.swaps.is_empty());
+        assert_eq!(serde_json::to_string(&s).unwrap(), old);
     }
 }

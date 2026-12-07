@@ -21,19 +21,44 @@ export const EQUIPMENT = ['Barbell', 'Dumbbells', 'Cable station', 'Machines', '
 
 export async function open(page, path = '/') {
   await page.goto(path);
-  await expect(page.locator('nav.tabs button')).toHaveCount(5);
+  // A workout in progress fills the screen instead of the tabs.
+  await expect(page.locator('nav.tabs, main.workout')).toHaveCount(1);
+  if (await page.locator('nav.tabs').count()) await expect(page.locator('nav.tabs button')).toHaveCount(4);
 }
 
-export const tab = (page, name) => page.locator('nav.tabs button', { hasText: name }).click();
+/** Switches tab, closing the settings sheet or minimising the workout first. */
+export async function tab(page, name) {
+  const sheet = page.getByRole('dialog', { name: 'Settings' });
+  if (await sheet.isVisible()) {
+    await sheet.getByRole('button', { name: 'Close' }).click();
+    await expect(sheet).toBeHidden();
+  }
+  const minimise = page.getByRole('button', { name: 'Minimise workout' });
+  if (await minimise.isVisible()) await minimise.click();
+  await page.locator('nav.tabs button', { hasText: name }).click();
+}
+
+/** Back to the workout in progress from the bar above the tabs. */
+export async function resume(page) {
+  await page.locator('.wk-mini').click();
+  await expect(page.locator('main.workout')).toBeVisible();
+}
+
+/** Opens the settings sheet (backup and storage). */
+export async function settings(page) {
+  await page.getByRole('button', { name: 'Settings' }).click();
+  await expect(page.getByRole('dialog', { name: 'Settings' })).toBeVisible();
+}
 
 export async function makePlan(page, { goal, days, minutes, sets, equipment } = {}) {
-  await tab(page, 'Plan');
+  await tab(page, 'Program');
   // Once a plan exists, the setup form folds away behind an Edit button.
   const edit = page.locator('.setup-head button[aria-expanded="false"]');
   if (await edit.count()) await edit.click();
   if (goal) await page.getByLabel('Goal').selectOption(goal);
   if (days) await page.getByLabel('Days per week').selectOption(String(days));
   if (minutes) await page.getByLabel('Session length').selectOption(String(minutes));
+  if (sets || equipment) await moreOptions(page);
   if (sets) await page.getByLabel(/Weekly hard sets/).fill(String(sets));
   if (equipment) {
     for (const name of EQUIPMENT) {
@@ -46,20 +71,31 @@ export async function makePlan(page, { goal, days, minutes, sets, equipment } = 
   await expect(page.getByRole('heading', { name: 'Weekly volume' })).toBeVisible();
 }
 
+/** Unfolds the setup's rarely changed options: sets, equipment, focus, joints. */
+export async function moreOptions(page) {
+  const more = page.getByRole('button', { name: 'More options' });
+  if ((await more.getAttribute('aria-expanded')) === 'false') await more.click();
+}
+
 export const stored = (page) => page.evaluate(() => JSON.parse(localStorage.getItem('gym-trainer')));
 
 /** Replaces saved data, then reloads so the app starts from it. */
 export async function seed(page, data) {
   await page.evaluate((json) => localStorage.setItem('gym-trainer', json), JSON.stringify(data));
   await page.reload();
-  await expect(page.locator('nav.tabs button')).toHaveCount(5);
+  await expect(page.locator('nav.tabs button')).toHaveCount(4);
 }
 
 /** Starts the session card whose heading starts with `name`. */
 export async function startSession(page, name) {
-  await tab(page, 'Workout');
-  const card = page.locator('main section.card').filter({ has: page.locator('h2', { hasText: name }) });
-  await card.getByRole('button', { name: 'Start' }).click();
+  await tab(page, 'Today');
+  // A finish summary hides the sessions until Done.
+  const done = page.locator('section.summary').getByRole('button', { name: 'Done' });
+  if (await done.count()) await done.click();
+  const card = page.locator('main section.next, main section.session-row').filter({ has: page.locator('h2', { hasText: name }) });
+  await card.getByRole('button', { name: /^Start/ }).click();
+  // The readiness check is optional: start without answering.
+  await page.getByRole('dialog', { name: 'How do you feel?' }).getByRole('button', { name: 'Start workout' }).click();
   await expect(page.locator('h2.page')).toHaveText(name);
 }
 
@@ -106,6 +142,8 @@ export const data = (extra = {}) => ({
   logs: [],
   active: null,
   last_backup_ms: null,
+  coach: { notes: [], chat: [] },
+  updated_ms: 0,
   ...extra,
 });
 

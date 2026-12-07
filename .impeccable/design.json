@@ -1,0 +1,599 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-07T01:26:48Z",
+  "title": "Design System: Gym Trainer",
+  "extensions": {
+    "colorMeta": {
+      "ground": {
+        "role": "neutral",
+        "displayName": "Gym Floor Black",
+        "canonical": "#0a0a0a",
+        "tonalRamp": [
+          "#0b0b0b",
+          "#252525",
+          "#424242",
+          "#616161",
+          "#828282",
+          "#a5a5a5",
+          "#c9c9c9",
+          "#eeeeee"
+        ]
+      },
+      "surface": {
+        "role": "neutral",
+        "displayName": "Bench Black",
+        "canonical": "#161616",
+        "tonalRamp": [
+          "#0b0b0b",
+          "#252525",
+          "#424242",
+          "#616161",
+          "#828282",
+          "#a5a5a5",
+          "#c9c9c9",
+          "#eeeeee"
+        ]
+      },
+      "surface-raised": {
+        "role": "neutral",
+        "displayName": "Plate Grey",
+        "canonical": "#222222",
+        "tonalRamp": [
+          "#0b0b0b",
+          "#252525",
+          "#424242",
+          "#616161",
+          "#828282",
+          "#a5a5a5",
+          "#c9c9c9",
+          "#eeeeee"
+        ]
+      },
+      "line": {
+        "role": "neutral",
+        "displayName": "Hairline",
+        "canonical": "#2a2a2a",
+        "tonalRamp": [
+          "#0b0b0b",
+          "#252525",
+          "#424242",
+          "#616161",
+          "#828282",
+          "#a5a5a5",
+          "#c9c9c9",
+          "#eeeeee"
+        ]
+      },
+      "text": {
+        "role": "neutral",
+        "displayName": "Chalk White",
+        "canonical": "#fafafa",
+        "tonalRamp": [
+          "#0b0b0b",
+          "#252525",
+          "#424242",
+          "#616161",
+          "#828282",
+          "#a5a5a5",
+          "#c9c9c9",
+          "#eeeeee"
+        ]
+      },
+      "muted": {
+        "role": "neutral",
+        "displayName": "Muted Grey",
+        "canonical": "#9c9c9c",
+        "tonalRamp": [
+          "#0b0b0b",
+          "#252525",
+          "#424242",
+          "#616161",
+          "#828282",
+          "#a5a5a5",
+          "#c9c9c9",
+          "#eeeeee"
+        ]
+      },
+      "hevy-blue": {
+        "role": "primary",
+        "displayName": "Hevy Blue",
+        "canonical": "#1d83ea",
+        "tonalRamp": [
+          "#000829",
+          "#002355",
+          "#004086",
+          "#0060ba",
+          "#2c83e1",
+          "#66a8f7",
+          "#99cdff",
+          "#ccf2ff"
+        ]
+      },
+      "hevy-blue-fill": {
+        "role": "primary",
+        "displayName": "Hevy Blue Fill",
+        "canonical": "#1670d0",
+        "tonalRamp": [
+          "#000927",
+          "#002353",
+          "#004083",
+          "#0d60b6",
+          "#3883dc",
+          "#6ca8f2",
+          "#9ecdff",
+          "#cff2ff"
+        ]
+      },
+      "hevy-blue-ink": {
+        "role": "primary",
+        "displayName": "Hevy Blue Ink",
+        "canonical": "#4da3f5",
+        "tonalRamp": [
+          "#000b23",
+          "#00254c",
+          "#004379",
+          "#0a64aa",
+          "#3886cf",
+          "#6daae7",
+          "#9fceff",
+          "#d0f3ff"
+        ]
+      },
+      "done-green": {
+        "role": "secondary",
+        "displayName": "Done Green",
+        "canonical": "#22c55e",
+        "tonalRamp": [
+          "#001300",
+          "#003200",
+          "#00550a",
+          "#007a1d",
+          "#009e42",
+          "#59be72",
+          "#93dea2",
+          "#c9fed2"
+        ]
+      },
+      "done-green-ink": {
+        "role": "secondary",
+        "displayName": "Done Green Ink",
+        "canonical": "#4ade80",
+        "tonalRamp": [
+          "#001300",
+          "#003204",
+          "#005416",
+          "#007a29",
+          "#009d4b",
+          "#5abd79",
+          "#94dda7",
+          "#c9fed5"
+        ]
+      },
+      "tag-white": {
+        "role": "neutral",
+        "displayName": "Tyvek White",
+        "canonical": "#f4f4f0",
+        "tonalRamp": [
+          "#0b0b0a",
+          "#252523",
+          "#424240",
+          "#61615e",
+          "#82827f",
+          "#a5a5a2",
+          "#c9c9c7",
+          "#eeeeed"
+        ]
+      },
+      "tag-ink": {
+        "role": "neutral",
+        "displayName": "Tag Ink",
+        "canonical": "#0a0a0a",
+        "tonalRamp": [
+          "#0b0b0b",
+          "#252525",
+          "#424242",
+          "#616161",
+          "#828282",
+          "#a5a5a5",
+          "#c9c9c9",
+          "#eeeeee"
+        ]
+      },
+      "tag-muted": {
+        "role": "neutral",
+        "displayName": "Tag Muted",
+        "canonical": "#52524e",
+        "tonalRamp": [
+          "#0b0b0a",
+          "#252523",
+          "#42423f",
+          "#61615e",
+          "#83837f",
+          "#a5a5a2",
+          "#c9c9c6",
+          "#eeeeec"
+        ]
+      },
+      "warn-text": {
+        "role": "warning",
+        "displayName": "Warning Amber",
+        "canonical": "#fcd34d",
+        "tonalRamp": [
+          "#150800",
+          "#352100",
+          "#583d00",
+          "#7e5c00",
+          "#a17e00",
+          "#bfa247",
+          "#dec885",
+          "#feeebe"
+        ]
+      },
+      "danger": {
+        "role": "error",
+        "displayName": "Danger Red",
+        "canonical": "#f87171",
+        "tonalRamp": [
+          "#210001",
+          "#4a060d",
+          "#761b21",
+          "#a63237",
+          "#ce5657",
+          "#e98481",
+          "#ffb0ac",
+          "#ffddd9"
+        ]
+      },
+      "hevy-blue-soft": {
+        "role": "primary",
+        "displayName": "Hevy Blue Soft",
+        "canonical": "rgb(29 131 234 / 0.16)",
+        "tonalRamp": [
+          "#000829",
+          "#002355",
+          "#004086",
+          "#0060ba",
+          "#2c83e1",
+          "#66a8f7",
+          "#99cdff",
+          "#ccf2ff"
+        ]
+      },
+      "done-green-soft": {
+        "role": "secondary",
+        "displayName": "Done Green Soft",
+        "canonical": "rgb(34 197 94 / 0.14)",
+        "tonalRamp": [
+          "#001300",
+          "#003200",
+          "#00550a",
+          "#007a1d",
+          "#009e42",
+          "#59be72",
+          "#93dea2",
+          "#c9fed2"
+        ]
+      },
+      "warn-soft": {
+        "role": "warning",
+        "displayName": "Warning Soft",
+        "canonical": "rgb(245 179 0 / 0.12)",
+        "tonalRamp": [
+          "#150800",
+          "#352100",
+          "#583d00",
+          "#7e5c00",
+          "#a17e00",
+          "#bfa247",
+          "#dec885",
+          "#feeebe"
+        ]
+      },
+      "on-blue": {
+        "role": "primary",
+        "displayName": "On Blue",
+        "canonical": "#ffffff",
+        "tonalRamp": [
+          "#0b0b0b",
+          "#252525",
+          "#424242",
+          "#616161",
+          "#828282",
+          "#a5a5a5",
+          "#c9c9c9",
+          "#eeeeee"
+        ]
+      },
+      "on-done": {
+        "role": "secondary",
+        "displayName": "On Done",
+        "canonical": "#04210f",
+        "tonalRamp": [
+          "#001300",
+          "#003200",
+          "#00550a",
+          "#007a1d",
+          "#009e42",
+          "#59be72",
+          "#93dea2",
+          "#c9fed2"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "numeral-display": {
+        "displayName": "Numeral Display",
+        "purpose": "The Tag's headline number (52px on the workout Tag)."
+      },
+      "numeral-headline": {
+        "displayName": "Numeral Headline",
+        "purpose": "Progress stats; record tiles and bodyweight run 28–36px."
+      },
+      "numeral-title": {
+        "displayName": "Numeral Title",
+        "purpose": "Workout stats and rest bar countdown."
+      },
+      "numeral-inline": {
+        "displayName": "Numeral Inline",
+        "purpose": "Was → now set changes in coach proposals."
+      },
+      "tag-label": {
+        "displayName": "Tag Label",
+        "purpose": "Uppercase line above the Tag's number."
+      },
+      "wordmark": {
+        "displayName": "Wordmark",
+        "purpose": "Header wordmark, uppercase; week strip letters at 15px."
+      },
+      "headline": {
+        "displayName": "Headline",
+        "purpose": "Workout title, sheet titles, finish summary."
+      },
+      "title": {
+        "displayName": "Title",
+        "purpose": "List section heads, exercise and session names."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Copy."
+      },
+      "body-small": {
+        "displayName": "Body Small",
+        "purpose": "Meta lines, notes, target notes."
+      },
+      "label": {
+        "displayName": "Label",
+        "purpose": "Chips, table heads, captions."
+      },
+      "stat-key": {
+        "displayName": "Stat Key",
+        "purpose": "Uppercase muted key directly above a workout stat value; not a section heading."
+      }
+    },
+    "shadows": [
+      {
+        "name": "none",
+        "value": "none",
+        "purpose": "The system is flat; depth comes from tone and 1px hairlines."
+      },
+      {
+        "name": "sheet-backdrop",
+        "value": "rgb(0 0 0 / 0.6)",
+        "purpose": "Backdrop behind a bottom sheet, fading in over 0.2s."
+      }
+    ],
+    "motion": [
+      {
+        "name": "tag-roll",
+        "value": "anime.js roll on the Tag numeral (js/motion.js gtMotion.roll)",
+        "purpose": "Signature: the workout Tag's numerals roll to the next set, the rest countdown, then GO."
+      },
+      {
+        "name": "sheet-in",
+        "value": "anime.spring({ bounce: 0.12, duration: 360 }), translateY 100% to 0",
+        "purpose": "Bottom sheet enters."
+      },
+      {
+        "name": "sheet-out",
+        "value": "180ms inQuad, translateY to 100%",
+        "purpose": "Bottom sheet leaves."
+      },
+      {
+        "name": "press",
+        "value": "transform 0.12s ease, scale(0.97)",
+        "purpose": "Button press feedback."
+      },
+      {
+        "name": "state",
+        "value": "0.2s (background-color, border-color, color)",
+        "purpose": "Colour state changes."
+      },
+      {
+        "name": "blur-fade",
+        "value": "0.45s ease-out, 70ms stagger, from translateY(-6px) blur(6px)",
+        "purpose": "Content settling in (Magic UI Blur Fade)."
+      },
+      {
+        "name": "shimmer",
+        "value": "2.6s ease-in-out infinite light sweep",
+        "purpose": "Finish button once every set is done (Magic UI Shimmer Button)."
+      },
+      {
+        "name": "confetti",
+        "value": "1.8s cubic-bezier(0.15, 0.6, 0.35, 1), blues and Tyvek white",
+        "purpose": "New records on finish (Magic UI Confetti)."
+      },
+      {
+        "name": "reduced-motion",
+        "value": "prefers-reduced-motion: durations 0.01ms; shimmer and confetti hidden",
+        "purpose": "Accessibility."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "small",
+        "value": "340px",
+        "purpose": "Below this the rest bar's ring hides."
+      },
+      {
+        "name": "stats-4up",
+        "value": "520px"
+      },
+      {
+        "name": "max-content",
+        "value": "640px"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "The Tag",
+      "kind": "custom",
+      "refersTo": "tag",
+      "description": "The screen's one start number: Tyvek white, black ink, condensed tabular numeral. Stands on the ground, never in a card.",
+      "html": "<div class=\"ds-tag\"><h2>Upper A</h2><p class=\"ds-tag-num\">62.5<small>kg</small> × 10</p><p class=\"ds-tag-sub\">Bench Press · first lift</p></div>",
+      "css": ".ds-tag{padding:14px 16px 16px;border-radius:10px;background:var(--tag,#f4f4f0);color:var(--tag-ink,#0a0a0a);max-width:358px;font-family:system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;} .ds-tag h2{margin:0;font:800 16px/1.1 var(--font-num,'Barlow Condensed',system-ui,sans-serif);letter-spacing:.06em;text-transform:uppercase} .ds-tag-num{display:flex;flex-wrap:wrap;align-items:baseline;column-gap:.18em;margin:6px 0 4px;font:800 60px/.95 var(--font-num,'Barlow Condensed',system-ui,sans-serif);font-variant-numeric:tabular-nums} .ds-tag-num small{font-size:.4em;letter-spacing:.04em;text-transform:uppercase} .ds-tag-sub{margin:0;color:var(--tag-muted,#52524e);font-size:14px;font-weight:600}"
+    },
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "The screen's main action, full width in thumb reach.",
+      "html": "<button class=\"ds-btn-primary\">Start workout</button>",
+      "css": ".ds-btn-primary{min-height:44px;padding:8px 16px;border-radius:12px;font-size:16px;font-family:system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:8px;transition:transform .12s ease,background-color .2s,border-color .2s,color .2s;width:100%;max-width:358px;border:1px solid #1670d0;background:#1670d0;color:#fff;font-weight:700} .ds-btn-primary:focus-visible{outline:2px solid var(--accent,#1d83ea);outline-offset:2px;} .ds-btn-primary:active{transform:scale(.97)}"
+    },
+    {
+      "name": "Secondary Button",
+      "kind": "button",
+      "refersTo": "button-secondary",
+      "description": "Everything that is not the main action.",
+      "html": "<button class=\"ds-btn-secondary\">Weekly check-in</button>",
+      "css": ".ds-btn-secondary{min-height:44px;padding:8px 16px;border-radius:12px;font-size:16px;font-family:system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:8px;transition:transform .12s ease,background-color .2s,border-color .2s,color .2s;border:1px solid #2a2a2a;background:#161616;color:#fafafa} .ds-btn-secondary:hover{background:#222222} .ds-btn-secondary:focus-visible{outline:2px solid var(--accent,#1d83ea);outline-offset:2px;} .ds-btn-secondary:active{transform:scale(.97)}"
+    },
+    {
+      "name": "Icon Button",
+      "kind": "button",
+      "refersTo": "button-icon",
+      "description": "Round, borderless 44px header and sheet action.",
+      "html": "<button class=\"ds-btn-icon\" aria-label=\"Settings\"><svg viewBox=\"0 0 24 24\" width=\"22\" height=\"22\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><circle cx=\"12\" cy=\"12\" r=\"3\"/><path d=\"M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.6 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.6a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z\"/></svg></button>",
+      "css": ".ds-btn-icon{display:grid;place-items:center;width:44px;height:44px;padding:0;border:0;border-radius:999px;background:transparent;color:#9c9c9c;cursor:pointer;transition:background-color .2s,color .2s} .ds-btn-icon:hover{background:#222222;color:#fafafa} .ds-btn-icon:focus-visible{outline:2px solid var(--accent,#1d83ea);outline-offset:2px;}"
+    },
+    {
+      "name": "Chips",
+      "kind": "chip",
+      "refersTo": "chip",
+      "description": "Session facts and muscle labels.",
+      "html": "<span class=\"ds-chip\">49 min</span> <span class=\"ds-chip\">19 sets</span> <span class=\"ds-chip ds-chip-muscle\">Chest</span>",
+      "css": ".ds-chip{display:inline-flex;align-items:center;gap:5px;padding:3px 10px;border-radius:999px;background:#222222;color:#9c9c9c;font:600 13px/1.45 system-ui,-apple-system,sans-serif;white-space:nowrap} .ds-chip-muscle{background:rgb(29 131 234 / .16);color:#4da3f5}"
+    },
+    {
+      "name": "Card",
+      "kind": "card",
+      "refersTo": "card",
+      "description": "Flat surface for grouped content; never holds the Tag, never nests.",
+      "html": "<div class=\"ds-card\"><h3>Change this week</h3><p>For the rest of this week: 2 sessions instead of 3.</p></div>",
+      "css": ".ds-card{max-width:358px;padding:16px;border:1px solid #2a2a2a;border-radius:14px;background:#161616;color:#fafafa;font-family:system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;font-size:16px;line-height:1.45} .ds-card h3{margin:0 0 6px;font-size:17px} .ds-card p{margin:0}"
+    },
+    {
+      "name": "Set Row",
+      "kind": "input",
+      "refersTo": "input",
+      "description": "Logging a set: tabular inputs on the ground; a done set turns its inputs soft green and its tick solid green.",
+      "html": "<div class=\"ds-set\"><span class=\"ds-n\">1</span><input value=\"70\" aria-label=\"kg\"><input value=\"10\" aria-label=\"reps\"><button class=\"ds-tick\" aria-label=\"Done\"><svg viewBox=\"0 0 24 24\" width=\"20\" height=\"20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M20 6 9 17l-5-5\"/></svg></button></div>",
+      "css": ".ds-set{display:grid;grid-template-columns:24px 1.35fr .85fr 44px;gap:4px;align-items:center;max-width:300px;font-family:system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;} .ds-n{color:#9c9c9c;font-weight:700;text-align:center} .ds-set input{width:100%;min-width:0;min-height:44px;padding:8px 2px;text-align:center;font:16px system-ui,sans-serif;font-variant-numeric:tabular-nums;color:#fafafa;background:rgb(34 197 94 / .14);border:1px solid transparent;border-radius:10px} .ds-set input:focus-visible{outline:2px solid var(--accent,#1d83ea);outline-offset:2px;} .ds-tick{display:grid;place-items:center;min-height:44px;border:1px solid #22c55e;border-radius:12px;background:#22c55e;color:#04210f;cursor:pointer}"
+    },
+    {
+      "name": "Week Strip",
+      "kind": "nav",
+      "refersTo": "week-day",
+      "description": "Today's Monday-to-Sunday strip: trained days fill blue, today outlined.",
+      "html": "<ol class=\"ds-days\"><li class=\"done\">M</li><li class=\"today\">T</li><li>W</li><li>T</li><li>F</li><li>S</li><li>S</li></ol>",
+      "css": ".ds-days{display:grid;grid-template-columns:repeat(7,1fr);gap:6px;max-width:358px;margin:0;padding:0;list-style:none} .ds-days li{display:grid;place-items:center;height:32px;border-radius:8px;background:#222222;color:#9c9c9c;font:800 15px/1 'Barlow Condensed',system-ui,sans-serif} .ds-days li.done{background:#1670d0;color:#fff} .ds-days li.today{outline:2px solid #4da3f5;outline-offset:-2px;color:#fafafa}"
+    },
+    {
+      "name": "Tab Bar",
+      "kind": "nav",
+      "refersTo": "tab-bar-item-active",
+      "description": "Four-tab bottom bar; the active tab is blue ink with a soft blue pill.",
+      "html": "<nav class=\"ds-tabs\"><button class=\"active\"><span class=\"ds-ti\">●</span>Today</button><button><span class=\"ds-ti\">●</span>Program</button><button><span class=\"ds-ti\">●</span>Progress</button><button><span class=\"ds-ti\">●</span>Coach</button></nav>",
+      "css": ".ds-tabs{display:grid;grid-template-columns:repeat(4,1fr);max-width:390px;background:#0a0a0a;border-top:1px solid #2a2a2a} .ds-tabs button{display:flex;flex-direction:column;align-items:center;gap:2px;min-height:64px;padding:6px 0 8px;border:0;background:none;color:#9c9c9c;font:600 12px system-ui,sans-serif;cursor:pointer} .ds-tabs button:focus-visible{outline:2px solid var(--accent,#1d83ea);outline-offset:2px;} .ds-ti{display:grid;place-items:center;width:56px;height:30px;border-radius:999px;font-size:10px;transition:background-color .2s} .ds-tabs button.active{color:#4da3f5;font-weight:700} .ds-tabs button.active .ds-ti{background:rgb(29 131 234 / .16)}"
+    },
+    {
+      "name": "Set Change",
+      "kind": "custom",
+      "description": "Coach proposal rows: was → now in condensed tabular numerals; drops muted, under-twice-a-week in warning.",
+      "html": "<ul class=\"ds-change\"><li><span>Shoulders</span><span class=\"nums\">5.5 → 7.5</span></li><li class=\"down\"><span>Quads</span><span class=\"nums\">10 → 7</span></li></ul>",
+      "css": ".ds-change{max-width:358px;margin:0;padding:0;list-style:none;color:#fafafa;font:15px system-ui,sans-serif} .ds-change li{display:flex;justify-content:space-between;align-items:baseline;gap:12px;padding:6px 0;border-top:1px solid #2a2a2a} .ds-change li:first-child{border-top:0} .ds-change .nums{font:800 19px/1 'Barlow Condensed',system-ui,sans-serif;font-variant-numeric:tabular-nums} .ds-change li.down .nums{color:#9c9c9c}"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Start Number",
+    "overview": "Every screen prints the one number that matters right now on a white Tag, the way a race bib carries a runner's number: large, condensed, black on Tyvek white, readable from arm's length. Everything else sits on a near-black ground in a calm, system-sans list, so the Tag is the only light object and the eye lands on it first. The app refuses the category default of a uniform dark list where every row has equal weight.\n\nThe system is dark only (a gym, quick glances, bright or dim light) and phone-first: one column at most 640px wide, 44px touch targets, the main action in thumb reach, and a bottom tab bar. Density is moderate: lists are ruled with hairlines rather than boxed, and cards are flat. Colour is spent sparingly. Hevy blue marks only what you can act on, what is selected, and progress. Green marks only work that is done.\n\nMotion has one signature: during a workout the Tag's numerals roll to the next set when a set is ticked, become the rest countdown, then read GO. Sheets slide up on a light spring. Everything else is quiet, and reduced motion removes the loops and the confetti.",
+    "keyCharacteristics": [
+      "One white Tag per screen, standing on the ground, never inside a card.",
+      "Barlow Condensed 800 with tabular figures for numerals, Tag labels and countdowns; system sans for every sentence.",
+      "Hevy blue for actions, selection and progress only; green for done; amber only for real warnings.",
+      "Flat, tonal surfaces; no shadows; hairline rules between rows.",
+      "No bib ornament: no pin holes, perforations or race-number decoration."
+    ],
+    "rules": [
+      {
+        "name": "The One Blue Voice Rule",
+        "body": "Blue means \"you can act on this, it is selected, or it is progress\". If a blue element is none of those, it is wrong.",
+        "section": "colors"
+      },
+      {
+        "name": "The No Gold Rule",
+        "body": "There is no gold, amber or yellow accent. Records and celebrations use blue and white; amber appears only as a warning.",
+        "section": "colors"
+      },
+      {
+        "name": "The One Light Object Rule",
+        "body": "Tag White appears once per screen and nowhere else. A second white surface breaks the start number.",
+        "section": "colors"
+      },
+      {
+        "name": "The Numerals Only Rule",
+        "body": "Barlow Condensed is for numerals, Tag labels, the wordmark and countdowns. A sentence set in it is a defect.",
+        "section": "typography"
+      },
+      {
+        "name": "The Tabular Rule",
+        "body": "Every number that changes or lines up (weights, reps, timers, set changes, tables, calendars) uses tabular figures.",
+        "section": "typography"
+      },
+      {
+        "name": "The Plain Section Head Rule",
+        "body": "A list is introduced by a plain title-size heading in sentence case (\"Other sessions\"). No eyebrows, kickers or small uppercase lines above headings.",
+        "section": "typography"
+      },
+      {
+        "name": "The Thumb Reach Rule",
+        "body": "The screen's main action (Start, Apply, Finish) is a full-width primary button placed directly below the Tag or at the end of the content it acts on.",
+        "section": "layout"
+      },
+      {
+        "name": "The Flat Ground Rule",
+        "body": "Separate with tone and hairlines, never with shadows or glows.",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "**Do** put exactly one Tag on each screen, standing on the ground, holding the number the user needs now.",
+      "**Do** set numbers that change in Barlow Condensed 800 with tabular figures, and show changes as \"was → now\".",
+      "**Do** reserve Hevy Blue for actions, selection and progress, using the fill behind white text and the ink for text on dark.",
+      "**Do** keep every touch target at least 44px and the main action a full-width primary button in thumb reach.",
+      "**Do** separate list rows with 1px hairlines and introduce lists with a plain sentence-case title.",
+      "**Do** honour reduced motion: loops, shimmer and confetti stop; the Tag still updates."
+    ],
+    "donts": [
+      "**Don't** put the Tag inside a card, or show a second Tag or other white surface on the same screen.",
+      "**Don't** use gold, amber or yellow as an accent or for records; amber is for real warnings only.",
+      "**Don't** set sentences, buttons or body copy in Barlow Condensed.",
+      "**Don't** add eyebrows or kickers (small uppercase lines above headings).",
+      "**Don't** add bib ornament: pin holes, perforations, torn edges or race-number frames.",
+      "**Don't** use shadows or glows for depth; use tone and hairlines.",
+      "**Don't** use green for anything but done, or blue for anything decorative."
+    ]
+  }
+}
