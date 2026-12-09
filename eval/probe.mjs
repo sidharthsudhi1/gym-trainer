@@ -6,10 +6,12 @@
 // Five checks: routing, a propose_change call, a final answer after a tool
 // result, a check verdict, and text with the tools off. The requests are the
 // contract's (contract/agent/requests). Prints PASS or FAIL with the time of
-// each call, then the tokens the model reported. Run it again after changing
-// AGENT_MODEL in worker/wrangler.toml.
+// each call, then the tokens the model reported, and saves every reply to
+// eval/results/probe-<time>.json. Run it again after changing AGENT_MODEL in
+// worker/wrangler.toml.
 
-import { readFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 
 const CODE = process.env.NEXT_SET_CODE;
 const AGENT_URL = process.env.AGENT_URL;
@@ -25,7 +27,8 @@ const { kinds } = contract('names');
 const user = (content) => ({ role: 'user', content });
 const short = (text) => (text.length > 120 ? `${text.slice(0, 117)}...` : text);
 
-const usages = [];
+// Every call, kept for the results file.
+const calls = [];
 /** Sends one /agent request; returns the reply and how long it took. */
 async function send(body) {
   const start = performance.now();
@@ -36,10 +39,14 @@ async function send(body) {
   });
   const text = await res.text();
   const seconds = ((performance.now() - start) / 1000).toFixed(1);
-  if (!res.ok) throw new Error(`/agent answered ${res.status}: ${text}`);
-  const reply = JSON.parse(text);
-  if (reply.usage) usages.push(reply.usage);
-  return { reply, seconds };
+  const call = { step: body.step, ...(body.intent && { intent: body.intent }), ...(body.final && { final: true }), seconds: Number(seconds) };
+  calls.push(call);
+  if (!res.ok) {
+    call.error = `${res.status}: ${text}`;
+    throw new Error(`/agent answered ${res.status}: ${text}`);
+  }
+  call.reply = JSON.parse(text);
+  return { reply: call.reply, seconds };
 }
 
 const checks = [
@@ -113,7 +120,9 @@ const checks = [
 ];
 
 let passed = 0;
+const results = [];
 for (const [name, check] of checks) {
+  const from = calls.length;
   let result;
   try {
     result = await check();
@@ -121,14 +130,21 @@ for (const [name, check] of checks) {
     result = { ok: false, times: [], notes: [e.message] };
   }
   if (result.ok) passed++;
+  results.push({ check: name, pass: result.ok, notes: result.notes, calls: calls.slice(from) });
   const times = result.times.length ? `  (${result.times.map((s) => `${s} s`).join(', ')})` : '';
   console.log(`${result.ok ? 'PASS' : 'FAIL'}  ${name}${times}`);
   for (const note of result.notes) console.log(`        ${note}`);
 }
 
+const usages = calls.map((c) => c.reply?.usage).filter(Boolean);
 const sum = (key) => usages.reduce((n, u) => n + (Number(key(u)) || 0), 0);
 const reasoning = sum((u) => u.completion_tokens_details?.reasoning_tokens);
 console.log(`\n${passed} of ${checks.length} passed`);
 console.log(`Tokens: ${sum((u) => u.prompt_tokens)} in, ${sum((u) => u.completion_tokens)} out, over ${usages.length} calls`);
 console.log(reasoning ? `Reasoning tokens: ${reasoning}, so the model thinks before answering` : 'No reasoning tokens reported');
+const dir = new URL('results/', import.meta.url);
+mkdirSync(dir, { recursive: true });
+const file = new URL(`probe-${new Date().toISOString().replaceAll(':', '-')}.json`, dir);
+writeFileSync(file, JSON.stringify({ url: AGENT_URL, passed, of: checks.length, results }, null, 2));
+console.log(`Replies and checks: ${fileURLToPath(file)}`);
 process.exitCode = passed === checks.length ? 0 : 1;
