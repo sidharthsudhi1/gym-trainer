@@ -7,8 +7,10 @@ compatibility_date = "2026-11-01"
 # e.g. https://<your-github-username>.github.io. The local addresses are for testing builds.
 ALLOWED_ORIGINS = "https://sidharthsudhi1.github.io,http://127.0.0.1:8080,http://localhost:8080"
 MODEL = "deepseek-ai/DeepSeek-V4-Flash"
-# The model for /agent; left commented out, /agent uses MODEL.
-# AGENT_MODEL = "deepseek-ai/DeepSeek-V4-Flash-0731"
+# The model for /agent; without it, /agent uses MODEL. The 0731 version is
+# DeepInfra's official V4 Flash release (the plain name is the preview): in
+# the 9 Dec 2026 probe it proposed a change without an extra lookup.
+AGENT_MODEL = "deepseek-ai/DeepSeek-V4-Flash-0731"
 MAX_TOKENS = "700"
 
 # Secrets are set with `npx wrangler secret put`, never written here:
