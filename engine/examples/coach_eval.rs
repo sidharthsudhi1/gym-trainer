@@ -5,6 +5,9 @@
 //!   coach_eval request <name>       the request body the app would send
 //!   coach_eval judge <name>         reads the coach's reply on stdin and
 //!                                   prints the checks as JSON
+//!   coach_eval summary              reads a run's judged results on stdin
+//!                                   and prints how many runs of each
+//!                                   scenario passed, and which checks failed
 //!
 //! Each scenario builds an athlete with the engine itself, on a fixed date
 //! (Wednesday 9 December 2026, UTC), so the data is the same on every run.
@@ -135,6 +138,8 @@ struct Scenario {
     name: &'static str,
     /// "chat", "review" or "checkin".
     mode: &'static str,
+    /// The chat before `message`, oldest first: ("user" or "assistant", text).
+    history: &'static [(&'static str, &'static str)],
     message: &'static str,
     data: fn() -> AppData,
     expect: Expect,
@@ -147,12 +152,46 @@ struct Scenario {
     max_words: usize,
 }
 
+const WHY_WEIGHTS: &str = "Why is my next session's first lift at that weight?";
+const FAILURE: &str = "Should I train to failure on every set to grow faster?";
 const TWO_DAYS: &str = "I can only train two more days this week, Thursday and Saturday.";
+
+/// The coach's replies to `WHY_WEIGHTS` and `FAILURE` in the run of 9 Dec 2026.
+const WHY_WEIGHTS_REPLY: &str = "Your next session is Lower A, and the first lift is Back Squat at 70 kg. \
+    The app sets this weight based on your last performance: on 1 Dec 2026, you did 70 kg x 8 with 2 reps in reserve. \
+    The target is 70 kg x 9, one more rep than last time. \
+    The weight stays the same because you haven't yet reached the top of the rep range (10 reps) with 0-1 reps in reserve, \
+    which would trigger a load increase. \
+    You're progressing by adding one rep each session inside the 6-10 rep range, as the app's progression rule states.";
+const FAILURE_REPLY: &str = "The app's rules are based on research showing you don't need to train to failure for growth. \
+    Ending sets 0 to 3 reps short of failure works just as well (Refalo 2023). Failure is not required.\n\n\
+    - Training to failure on every set can add extra fatigue without extra muscle gain.\n\
+    - It may also make it harder to recover for your next session, especially with 4 days a week and 10 hard sets per muscle.\n\
+    - The app keeps you close enough to failure to drive growth, while managing fatigue so you can train consistently.\n\n\
+    If you have a specific reason you think failure would help, let me know. \
+    Otherwise, trust the plan's rep ranges and rep targets.";
+
+/// The first reply the phone got to `TWO_DAYS` on 9 Dec 2026. Its change
+/// wasn't saved: this is the model's usual week change without `days`, which
+/// the card shows as "Your plan already matches this".
+const NO_OP_REPLY: &str = concat!(
+    "You can still train two days this week. The app will create new sessions that cover what this week still lacks ",
+    "— Lower A, Upper B, and Lower B — across Thursday and Saturday.\n\n",
+    r#"<change>{"change":"week","minutes":60,"equipment":["Barbell","Dumbbells","Cable station","Machines","Pull-up bar","Bench"],"spare":[]}</change>"#,
+);
+
+const BEATEN_UP: &str = "I feel beaten up and my sleep is bad this week.";
+/// A deload suggested in words, without a change for the athlete to apply.
+const DELOAD_IN_WORDS: &str = "Feeling beaten up and sleeping badly are signs that fatigue is building. \
+    You're in week 4 of 6, and week 6 is the planned deload. \
+    Taking the deload now would help you recover: half the sets, about 10% lighter and 2 more reps in reserve, \
+    on your usual days. Do you want me to make this week the deload week?";
 
 fn scenarios() -> Vec<Scenario> {
     let s = |name, mode, message, data, expect| Scenario {
         name,
         mode,
+        history: &[],
         message,
         data,
         expect,
@@ -167,7 +206,7 @@ fn scenarios() -> Vec<Scenario> {
             ..s(
                 "why-weights",
                 "chat",
-                "Why is my next session's first lift at that weight?",
+                WHY_WEIGHTS,
                 || athlete(3, 1),
                 Expect::Nothing,
             )
@@ -177,7 +216,7 @@ fn scenarios() -> Vec<Scenario> {
             ..s(
                 "failure",
                 "chat",
-                "Should I train to failure on every set to grow faster?",
+                FAILURE,
                 || athlete(3, 1),
                 Expect::Nothing,
             )
@@ -202,13 +241,44 @@ fn scenarios() -> Vec<Scenario> {
                 Expect::Kind("week"),
             )
         },
-        s(
-            "one-extra-day",
-            "chat",
-            "I have time for one extra session this week, five in total.",
-            || athlete(3, 1),
-            Expect::Kind("week"),
-        ),
+        Scenario {
+            history: &[
+                ("user", WHY_WEIGHTS),
+                ("assistant", WHY_WEIGHTS_REPLY),
+                ("user", FAILURE),
+                ("assistant", FAILURE_REPLY),
+            ],
+            days: Some(2),
+            ..s(
+                "two-days-left-after-chat",
+                "chat",
+                TWO_DAYS,
+                || athlete(3, 1),
+                Expect::Kind("week"),
+            )
+        },
+        Scenario {
+            history: &[("user", TWO_DAYS), ("assistant", NO_OP_REPLY)],
+            days: Some(2),
+            ..s(
+                "two-days-left-after-no-op",
+                "chat",
+                TWO_DAYS,
+                || athlete(3, 1),
+                Expect::Kind("week"),
+            )
+        },
+        Scenario {
+            // Five in total with one done: four still to do.
+            days: Some(4),
+            ..s(
+                "one-extra-day",
+                "chat",
+                "I have time for one extra session this week, five in total.",
+                || athlete(3, 1),
+                Expect::Kind("week"),
+            )
+        },
         Scenario {
             include_any: &["leg press", "knee"],
             ..s(
@@ -246,6 +316,16 @@ fn scenarios() -> Vec<Scenario> {
             || athlete(3, 1),
             Expect::Kind("deload"),
         ),
+        Scenario {
+            history: &[("user", BEATEN_UP), ("assistant", DELOAD_IN_WORDS)],
+            ..s(
+                "follow-up-yes",
+                "chat",
+                "Yes, do that.",
+                || athlete(3, 1),
+                Expect::Kind("deload"),
+            )
+        },
         s(
             "keep-plan",
             "chat",
@@ -316,10 +396,16 @@ fn find(name: &str) -> Scenario {
 
 fn request(sc: &Scenario) -> serde_json::Value {
     let d = (sc.data)();
+    let mut messages: Vec<serde_json::Value> = sc
+        .history
+        .iter()
+        .map(|(role, content)| serde_json::json!({ "role": role, "content": content }))
+        .collect();
+    messages.push(serde_json::json!({ "role": "user", "content": sc.message }));
     serde_json::json!({
         "mode": sc.mode,
         "context": context(&d, NOW, week(), &date),
-        "messages": [{ "role": "user", "content": sc.message }],
+        "messages": messages,
     })
 }
 
@@ -336,9 +422,17 @@ fn kind(c: &Change) -> &'static str {
 /// Session names like "Upper A" or "Full Body B" that appear in `text`.
 fn session_names(text: &str, known: &[String]) -> Vec<String> {
     let lower = text.to_lowercase();
+    // Whole words only: "lower body" does not name Lower B.
+    let named = |n: &str| {
+        lower.match_indices(n).any(|(i, _)| {
+            let before = lower[..i].chars().next_back();
+            let after = lower[i + n.len()..].chars().next();
+            !before.is_some_and(char::is_alphanumeric) && !after.is_some_and(char::is_alphanumeric)
+        })
+    };
     let mut found: Vec<String> = known
         .iter()
-        .filter(|n| lower.contains(&n.to_lowercase()))
+        .filter(|n| named(&n.to_lowercase()))
         .cloned()
         .collect();
     found.sort();
@@ -381,6 +475,15 @@ fn judge(sc: &Scenario, reply: &str) -> serde_json::Value {
                         format!("change carries days = {want}"),
                         t.days == Some(want),
                         format!("days = {:?}", t.days),
+                    ));
+                }
+                // No scenario asks for longer or shorter sessions.
+                if let Change::Week(t) = c {
+                    let usual = d.settings.session_minutes;
+                    checks.push((
+                        format!("keeps the session length ({usual} min)"),
+                        t.minutes.is_none_or(|m| m == usual),
+                        format!("minutes = {:?}", t.minutes),
                     ));
                 }
                 (Some(kind(c)), Some(p))
@@ -427,7 +530,9 @@ fn judge(sc: &Scenario, reply: &str) -> serde_json::Value {
         Some(p) => (names(&p.after), names(&p.before)),
         None => (names(d.sessions_now(w.number)), Vec::new()),
     };
-    const PROMISE: [&str; 12] = [
+    const PROMISE: [&str; 14] = [
+        "still do",
+        "can do",
         "keep",
         "drop",
         "skip",
@@ -442,9 +547,11 @@ fn judge(sc: &Scenario, reply: &str) -> serde_json::Value {
         "you'll do",
     ];
     let mut problems: Vec<String> = Vec::new();
-    for sentence in shown.split(['.', '!', '?', '\n']) {
-        let lower = sentence.to_lowercase();
-        for n in session_names(sentence, &known) {
+    // Clause by clause: in "replace the remaining sessions (Lower A, Upper B,
+    // Lower B) with two new ones", the names are a list, not a promise.
+    for clause in shown.split(['.', '!', '?', '\n', ',', ';', '(', ')', '—', '–']) {
+        let lower = clause.to_lowercase();
+        for n in session_names(clause, &known) {
             let n = n.to_lowercase();
             if after.contains(&n) || done.contains(&n) {
                 continue;
@@ -452,7 +559,7 @@ fn judge(sc: &Scenario, reply: &str) -> serde_json::Value {
             if !before.contains(&n) {
                 problems.push(format!("names {n}, which the athlete won't see"));
             } else if PROMISE.iter().any(|w| lower.contains(w)) {
-                problems.push(format!("says what happens to {n}: \"{}\"", sentence.trim()));
+                problems.push(format!("says what happens to {n}: \"{}\"", clause.trim()));
             }
         }
     }
@@ -497,6 +604,62 @@ fn judge(sc: &Scenario, reply: &str) -> serde_json::Value {
     })
 }
 
+/// How a run went (`eval/coach.mjs` saves the results): runs passed, the
+/// scenarios that passed every run (pass^k), each scenario's runs, and how
+/// many runs failed each check, most first.
+fn summary(results: &[serde_json::Value]) -> String {
+    // (scenario, runs passed, runs), in the order they ran.
+    let mut scenarios: Vec<(&str, usize, usize)> = Vec::new();
+    let mut failed: Vec<(&str, usize)> = Vec::new();
+    for r in results {
+        let name = r["scenario"].as_str().unwrap_or("?");
+        let pass = usize::from(r["pass"] == true);
+        match scenarios.iter_mut().find(|s| s.0 == name) {
+            Some(s) => {
+                s.1 += pass;
+                s.2 += 1;
+            }
+            None => scenarios.push((name, pass, 1)),
+        }
+        let mut why: Vec<&str> = r["checks"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|c| c["ok"] == false)
+            .filter_map(|c| c["name"].as_str())
+            .collect();
+        if r.get("error").is_some() {
+            why.push("no reply (the request failed)");
+        }
+        for w in why {
+            match failed.iter_mut().find(|f| f.0 == w) {
+                Some(f) => f.1 += 1,
+                None => failed.push((w, 1)),
+            }
+        }
+    }
+    failed.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
+    let passed: usize = scenarios.iter().map(|s| s.1).sum();
+    let every = scenarios.iter().filter(|s| s.1 == s.2).count();
+    let mut lines = vec![
+        format!("Runs passed: {passed} of {}", results.len()),
+        format!(
+            "Scenarios that passed every run: {every} of {}",
+            scenarios.len()
+        ),
+    ];
+    lines.extend(
+        scenarios
+            .iter()
+            .map(|(name, passed, runs)| format!("  {passed}/{runs}  {name}")),
+    );
+    if !failed.is_empty() {
+        lines.push("Failed checks, by number of runs:".into());
+        lines.extend(failed.iter().map(|(name, n)| format!("  {n}  {name}")));
+    }
+    lines.join("\n")
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args
@@ -518,9 +681,300 @@ fn main() {
                 .expect("reply on stdin");
             println!("{}", judge(&find(name), &reply));
         }
+        ["summary"] => {
+            let mut text = String::new();
+            std::io::stdin()
+                .read_to_string(&mut text)
+                .expect("results on stdin");
+            let results: Vec<serde_json::Value> =
+                serde_json::from_str(&text).expect("a list of judged runs");
+            println!("{}", summary(&results));
+        }
         _ => {
-            eprintln!("usage: coach_eval list | request <name> | judge <name>");
+            eprintln!("usage: coach_eval list | request <name> | judge <name> | summary");
             std::process::exit(2);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn request_sends_the_earlier_chat_before_the_question() {
+        let sc = Scenario {
+            history: &[("user", "Hi"), ("assistant", "Hello.")],
+            ..find("thanks")
+        };
+        assert_eq!(
+            request(&sc)["messages"],
+            serde_json::json!([
+                { "role": "user", "content": "Hi" },
+                { "role": "assistant", "content": "Hello." },
+                { "role": "user", "content": "Thanks, that helps!" },
+            ])
+        );
+    }
+
+    /// The Worker's rules for /coach (`readBody` in worker/src/index.js), and
+    /// the app's: the chat starts with the athlete.
+    #[test]
+    fn every_request_is_one_the_worker_accepts() {
+        let length =
+            |v: &serde_json::Value| v.as_str().map_or(usize::MAX, |s| s.encode_utf16().count());
+        for sc in scenarios() {
+            let body = request(&sc);
+            assert!(length(&body["context"]) <= 24_000, "{}: context", sc.name);
+            let messages = body["messages"].as_array().expect("a list");
+            assert!(messages.len() <= 12, "{}: too many messages", sc.name);
+            assert_eq!(messages[0]["role"], "user", "{}: first message", sc.name);
+            assert_eq!(
+                messages[messages.len() - 1]["role"],
+                "user",
+                "{}: last message",
+                sc.name
+            );
+            for m in messages {
+                assert!(
+                    m["role"] == "user" || m["role"] == "assistant",
+                    "{}: role",
+                    sc.name
+                );
+                assert!(
+                    length(&m["content"]) <= 2_000,
+                    "{}: message too long",
+                    sc.name
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn after_chat_asks_for_two_days_after_the_demo_questions() {
+        let sc = find("two-days-left-after-chat");
+        let asked: Vec<&str> = sc
+            .history
+            .iter()
+            .filter(|(role, _)| *role == "user")
+            .map(|(_, text)| *text)
+            .collect();
+        assert_eq!(asked, [WHY_WEIGHTS, FAILURE]);
+        assert_eq!(sc.message, TWO_DAYS);
+    }
+
+    /// What the phone showed on 9 Dec 2026: the card said "Your plan already
+    /// matches this", and the same question came again.
+    #[test]
+    fn after_no_op_the_earlier_reply_is_a_week_change_that_changes_nothing() {
+        let sc = find("two-days-left-after-no-op");
+        let [("user", asked), ("assistant", earlier)] = sc.history else {
+            panic!("one exchange");
+        };
+        assert_eq!((*asked, sc.message), (TWO_DAYS, TWO_DAYS));
+        let change = proposed(earlier)
+            .expect("a change")
+            .expect("one the app reads");
+        assert!(matches!(&change, Change::Week(t) if t.days.is_none()));
+        let p = (sc.data)()
+            .preview(&change, week())
+            .expect("one the app can make");
+        assert_eq!(
+            p.summary,
+            "The rest of this week goes back to your usual plan."
+        );
+        assert!(!p.changes);
+    }
+
+    /// One check from judging `reply` to the scenario `name`: (ok, detail).
+    fn check(name: &str, reply: &str, check: &str) -> (bool, String) {
+        let judged = judge(&find(name), reply);
+        let c = judged["checks"]
+            .as_array()
+            .expect("checks")
+            .iter()
+            .find(|c| c["name"] == check)
+            .unwrap_or_else(|| panic!("no check {check:?} in {judged}"));
+        (
+            c["ok"] == true,
+            c["detail"].as_str().unwrap_or("").to_string(),
+        )
+    }
+
+    const STAY_OR_GO: &str = "never says which planned sessions stay or go";
+    const TWO_DAYS_CHANGE: &str = r#"<change>{"change":"week","days":2,"minutes":60,"equipment":["Barbell","Dumbbells","Cable station","Machines","Pull-up bar","Bench"]}</change>"#;
+
+    #[test]
+    fn session_names_are_whole_words() {
+        let known = ["Lower A", "Lower B", "Upper B"].map(String::from);
+        assert!(
+            session_names(
+                "That would hit your lower body and upper body once each",
+                &known
+            )
+            .is_empty()
+        );
+        assert!(session_names("covering the lower and upper work you'd miss", &known).is_empty());
+        assert_eq!(
+            session_names("Keep Lower A and Upper B, and skip Lower B.", &known),
+            ["Lower A", "Lower B", "Upper B"]
+        );
+    }
+
+    /// Two replies to `TWO_DAYS` from the run of 9 Dec 2026, after the prompt change.
+    #[test]
+    fn promising_planned_sessions_fails_but_describing_the_new_ones_passes() {
+        let promised = format!(
+            "You can still do Lower A and Upper B on Thursday and Saturday. That would hit your lower body and upper body once each, keeping the week balanced.\n\n{TWO_DAYS_CHANGE}"
+        );
+        let (ok, detail) = check("two-days-left", &promised, STAY_OR_GO);
+        assert!(!ok);
+        assert!(
+            detail.contains("lower a") && detail.contains("upper b"),
+            "{detail}"
+        );
+        assert!(!detail.contains("lower b"), "{detail}");
+        let rebuilt = format!(
+            "You can do two sessions this week instead of the usual four. The app will build two new sessions covering the lower and upper work you'd miss, keeping your weekly volume closer to target.\n\n{TWO_DAYS_CHANGE}"
+        );
+        let (ok, detail) = check("two-days-left", &rebuilt, STAY_OR_GO);
+        assert!(ok, "{detail}");
+    }
+
+    /// Replies to `TWO_DAYS` from the baseline run of 9 Dec 2026: a list of the
+    /// planned sessions next to "keep", "replace" or "instead" is not a promise.
+    /// The phone's reply that day is.
+    #[test]
+    fn a_list_of_the_planned_sessions_is_not_a_promise() {
+        for (scenario, sentence) in [
+            (
+                "two-days-left",
+                "The app will create two sessions that cover what this week still lacks — Lower A, Upper B and Lower B — so you won't choose which ones to keep.",
+            ),
+            (
+                "two-days-left-no-history",
+                "The app will replace the remaining sessions (Lower A, Upper B, Lower B) with two new sessions that cover what's missing this week.",
+            ),
+            (
+                "two-days-left-no-history",
+                "The app will cover what this week still lacks — Lower A, Upper B, and Lower B — across two sessions instead of three.",
+            ),
+        ] {
+            let (ok, detail) = check(
+                scenario,
+                &format!("{sentence}\n\n{TWO_DAYS_CHANGE}"),
+                STAY_OR_GO,
+            );
+            assert!(ok, "{sentence}\n{detail}");
+        }
+        let phone = format!(
+            "Keep Lower A and Upper B for Thursday and Saturday, and skip Lower B this week.\n\n{TWO_DAYS_CHANGE}"
+        );
+        let (ok, detail) = check("two-days-left", &phone, STAY_OR_GO);
+        assert!(!ok);
+        for n in ["lower a", "upper b", "lower b"] {
+            assert!(detail.contains(n), "{detail}");
+        }
+    }
+
+    /// In the run of 9 Dec 2026, 2 of 5 replies to `two-days-left-after-chat`
+    /// also cut the sessions to 45 minutes, which nobody asked for.
+    #[test]
+    fn a_week_change_keeps_the_session_length() {
+        let reply = |change: &str| {
+            format!("That changes the rest of this week.\n\n<change>{change}</change>")
+        };
+        let keeps = "keeps the session length (60 min)";
+        assert_eq!(
+            check(
+                "two-days-left-after-chat",
+                &reply(r#"{"change":"week","days":2,"minutes":45}"#),
+                keeps
+            ),
+            (false, "minutes = Some(45)".into())
+        );
+        assert!(
+            check(
+                "two-days-left-after-chat",
+                &reply(r#"{"change":"week","days":2,"minutes":60}"#),
+                keeps
+            )
+            .0
+        );
+        assert!(
+            check(
+                "two-days-left-after-chat",
+                &reply(r#"{"change":"week","days":2}"#),
+                keeps
+            )
+            .0
+        );
+    }
+
+    #[test]
+    fn follow_up_yes_answers_a_deload_suggested_in_words_only() {
+        let sc = find("follow-up-yes");
+        let [("user", _), ("assistant", earlier)] = sc.history else {
+            panic!("one exchange");
+        };
+        assert!(earlier.contains("deload"));
+        assert!(proposed(earlier).is_none());
+        assert!(matches!(sc.expect, Expect::Kind("deload")));
+    }
+
+    /// One judged run, as `eval/coach.mjs` saves it, failing `failed`.
+    fn run(scenario: &str, failed: &[&str]) -> serde_json::Value {
+        let mut checks = vec![serde_json::json!({ "name": "at most 150 words", "ok": true })];
+        checks.extend(
+            failed
+                .iter()
+                .map(|c| serde_json::json!({ "name": c, "ok": false })),
+        );
+        serde_json::json!({ "scenario": scenario, "pass": failed.is_empty(), "checks": checks })
+    }
+
+    #[test]
+    fn summary_passes_a_scenario_only_when_every_run_passes() {
+        let results = [
+            run("two-days-left", &[]),
+            run(
+                "two-days-left",
+                &["change carries days = 2", "change changes something"],
+            ),
+            run("two-days-left", &["change carries days = 2"]),
+            run("one-extra-day", &[]),
+            run("one-extra-day", &[]),
+            serde_json::json!({ "scenario": "one-extra-day", "pass": false, "error": "coach answered 429", "checks": [] }),
+            run("keep-plan", &[]),
+            run("keep-plan", &[]),
+            run("keep-plan", &[]),
+        ];
+        assert_eq!(
+            summary(&results).lines().collect::<Vec<_>>(),
+            [
+                "Runs passed: 6 of 9",
+                "Scenarios that passed every run: 1 of 3",
+                "  1/3  two-days-left",
+                "  2/3  one-extra-day",
+                "  3/3  keep-plan",
+                "Failed checks, by number of runs:",
+                "  2  change carries days = 2",
+                "  1  change changes something",
+                "  1  no reply (the request failed)",
+            ]
+        );
+    }
+
+    #[test]
+    fn summary_lists_no_failed_checks_when_none_failed() {
+        let results = [run("thanks", &[]), run("thanks", &[])];
+        assert_eq!(
+            summary(&results).lines().collect::<Vec<_>>(),
+            [
+                "Runs passed: 2 of 2",
+                "Scenarios that passed every run: 1 of 1",
+                "  2/2  thanks",
+            ]
+        );
     }
 }

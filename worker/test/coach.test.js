@@ -142,9 +142,11 @@ test('the rules tell the coach how to propose a change the app can read', () => 
   assert.match(SYSTEM, /Nothing changes until the athlete taps Apply/);
 });
 
-test('the rules say a shorter week gets new sessions, not a pick of the planned ones', () => {
+test('the rules say a week change always carries days, and never which planned sessions stay', () => {
   // engine/src/change.rs week_sessions: a different number of days makes new
   // sessions from what the week lacks, so the coach must not promise which stay.
-  assert.match(SYSTEM, /the app makes new sessions that cover what this week still lacks/);
-  assert.match(SYSTEM, /don't name sessions/);
+  // Without days, a shorter week changes nothing: the card says the plan
+  // already matches (seen on the phone on 9 Dec 2026).
+  assert.match(SYSTEM, /Always put the number of sessions the athlete can still do in `days`/);
+  assert.match(SYSTEM, /never say which planned sessions stay or go/);
 });
