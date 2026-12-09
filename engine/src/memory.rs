@@ -233,6 +233,7 @@ mod tests {
             readiness: None,
             deload: false,
             edited_ms: 0,
+            warmed_up: false,
         }
     }
 

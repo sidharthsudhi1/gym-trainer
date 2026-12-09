@@ -32,6 +32,9 @@ pub const RULES: &str = "\
 with reps in reserve, add the smallest load step (2.5 kg, or the next dumbbell); about 10% lighter \
 after missing the bottom of the range twice in a row (ACSM 2009, Graham and Cleather 2021).
 - Warm-up sets don't count toward volume, records or progression; drop sets count toward volume only.
+- Every workout starts with a general warm-up of about 8 minutes: 5 minutes of easy cardio, then up to \
+three full-range moves for the day's lifts, no long held stretches; warming up improved performance in 79% \
+of measures (Fradkin et al. 2010), and dynamic warm-ups help strength and power (McCrary et al. 2015).
 - Rough day (two of sleep, energy and soreness poor before a session): one set fewer on each exercise, \
 same weights; poor sleep hurts repeated hard sets more than strength itself (Knowles et al. 2018).
 - Training blocks: the last week of each block is a deload with half the sets, about 10% lighter and \
@@ -418,6 +421,7 @@ mod tests {
             readiness: None,
             deload: false,
             edited_ms: 0,
+            warmed_up: false,
         }
     }
 

@@ -102,6 +102,9 @@ pub struct WorkoutLog {
     /// latest edit.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub edited_ms: i64,
+    /// The general warm-up was marked done.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub warmed_up: bool,
 }
 
 fn is_zero(n: &i64) -> bool {
@@ -207,6 +210,7 @@ impl WorkoutLog {
             readiness,
             deload,
             edited_ms: 0,
+            warmed_up: false,
         }
     }
 
@@ -476,6 +480,7 @@ mod tests {
             readiness: None,
             deload: false,
             edited_ms: 0,
+            warmed_up: false,
         }
     }
 
@@ -638,6 +643,7 @@ mod tests {
             readiness: None,
             deload: false,
             edited_ms: 0,
+            warmed_up: false,
         };
         let warm = SetLog {
             kind: SetKind::Warmup,

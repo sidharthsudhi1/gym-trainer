@@ -977,6 +977,7 @@ mod tests {
             readiness: None,
             deload: false,
             edited_ms: 0,
+            warmed_up: false,
         });
         assert_eq!(d.left_this_week(WEEK).len(), 4);
     }

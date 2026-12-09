@@ -1,7 +1,8 @@
-//! One demo video per exercise, as a YouTube video id. Each was chosen by
-//! hand and checked to exist and to allow embedding: a short clip from
-//! Renaissance Periodization's exercise library where one shows the same
-//! movement, otherwise a short form tutorial from another coach.
+//! One demo video per exercise and warm-up move, as a YouTube video id.
+//! Each was chosen by hand and checked to exist and to allow embedding: for
+//! exercises, a short clip from Renaissance Periodization's exercise library
+//! where one shows the same movement, otherwise a short form tutorial from
+//! another coach.
 
 pub fn demo(id: &str) -> Option<&'static str> {
     Some(match id {
@@ -63,6 +64,13 @@ pub fn demo(id: &str) -> Option<&'static str> {
         "cable-crunch" => "6GMKPQVERzw",
         "hanging-knee-raise" => "RD_A-Z15ER4",
         "crunch" => "NGRKFMKhF8s",
+        // Warm-up moves. Easy cardio needs no demo.
+        "leg-swings" => "difYoBtZi2s",
+        "arm-circles" => "ndmSvkEdNQQ",
+        "bodyweight-squat" => "l83R5PblSMA",
+        "hip-hinge" => "2W_gXhut5S8",
+        "incline-push-up" => "yAbg3_pJKvw",
+        "arm-swings" => "Y06u2ntGxwc",
         _ => return None,
     })
 }
@@ -71,17 +79,21 @@ pub fn demo(id: &str) -> Option<&'static str> {
 mod tests {
     use super::demo;
     use crate::catalog::CATALOG;
+    use crate::warmup;
 
     #[test]
-    fn every_exercise_has_a_well_formed_video_id() {
-        for e in CATALOG {
-            let id = demo(e.id).unwrap_or_else(|| panic!("no demo for {}", e.id));
-            assert_eq!(id.len(), 11, "{}", e.id);
+    fn every_exercise_and_warm_up_move_has_a_well_formed_video_id() {
+        let moves = warmup::ALL
+            .iter()
+            .map(|m| m.id)
+            .filter(|&id| id != "easy-cardio");
+        for name in CATALOG.iter().map(|e| e.id).chain(moves) {
+            let id = demo(name).unwrap_or_else(|| panic!("no demo for {name}"));
+            assert_eq!(id.len(), 11, "{name}");
             assert!(
                 id.chars()
                     .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'),
-                "{}",
-                e.id
+                "{name}"
             );
         }
         assert_eq!(demo("not-an-exercise"), None);

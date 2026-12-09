@@ -1,4 +1,4 @@
-import { test, expect, open, tab, makePlan, stored, seed, startSession, logSet } from './helpers.js';
+import { test, expect, open, tab, makePlan, stored, seed, startSession, logSet, stubDemos } from './helpers.js';
 
 const firstSets = async (page) => (await stored(page)).active.exercises[0].sets;
 
@@ -9,7 +9,7 @@ test.beforeEach(async ({ page }) => {
 
 test('logs a session and moves to the next one', async ({ page }) => {
   await startSession(page, 'Upper A');
-  await expect(page.locator('main section.card h3').first()).toHaveText('Bench Press');
+  await expect(page.locator('main section.ex-card h3').first()).toHaveText('Bench Press');
   for (let i = 0; i < 3; i++) await logSet(page, i, { kg: 60, reps: 10 - i, rir: 2 });
   await page.getByRole('button', { name: 'Finish workout' }).click();
   const saved = await stored(page);
@@ -81,11 +81,11 @@ test('adding a set copies the weight and keeps earlier entries', async ({ page }
   await logSet(page, 0, { kg: 70, reps: 6, rir: 1 });
   await page.getByLabel('Weight in kg').nth(2).fill('65');
   await page.getByRole('button', { name: '+ Add set' }).first().click();
-  const kgInputs = page.locator('main section.card').first().getByLabel('Weight in kg');
+  const kgInputs = page.locator('main section.ex-card').first().getByLabel('Weight in kg');
   await expect(kgInputs).toHaveCount(4);
   await expect(kgInputs.nth(3)).toHaveValue('65');
   await expect(kgInputs.nth(0)).toHaveValue('70');
-  await expect(page.locator('main section.card').first().locator('.set.done')).toHaveCount(1);
+  await expect(page.locator('main section.ex-card').first().locator('.set.done')).toHaveCount(1);
   expect(await firstSets(page)).toHaveLength(4);
 });
 
@@ -217,6 +217,48 @@ test('one exercise is open at a time, and the list follows the sets', async ({ p
   // A finished exercise can be reopened to fix a set.
   await cards.first().locator('button.ex-line').click();
   await expect(page.getByRole('button', { name: 'Mark set done' }).first()).toHaveAttribute('aria-pressed', 'true');
+});
+
+test('every workout starts with a warm-up for the day\'s lifts', async ({ page }) => {
+  await stubDemos(page);
+  await startSession(page, 'Upper A', { warmedUp: false });
+  const warm = page.locator('main section.warm-card');
+  await expect(warm).toHaveClass(/current/);
+  await expect(page.locator('main section.ex-card').first()).toHaveClass(/folded/);
+  await expect(warm.locator('.warm-name')).toHaveText(['Easy cardio', 'Arm circles', 'Incline push-up', 'Arm swings']);
+  await expect(page.locator('section.wk-tag .tag-why')).toHaveText('Warm up first: about 8 min.');
+
+  // Each move opens How to do it, with a demo where there is one.
+  await warm.getByRole('button', { name: /^Arm circles/ }).click();
+  const how = page.getByRole('dialog', { name: 'How to do it' });
+  await expect(how.locator('.how-name')).toHaveText('Arm circles');
+  await expect(how.locator('li')).toHaveCount(3);
+  await expect(how.locator('iframe[title="Arm circles demo"]')).toHaveCount(1);
+  await how.getByRole('button', { name: 'Close' }).click();
+
+  await warm.getByRole('button', { name: 'Warm-up done' }).click();
+  await expect(warm).toHaveClass(/folded/);
+  await expect(warm.locator('.ex-line-sum')).toHaveText('Done');
+  await expect(page.locator('main section.ex-card').first()).toHaveClass(/current/);
+  await expect(page.locator('section.wk-tag .tag-why')).not.toContainText('Warm up');
+  expect((await stored(page)).active.warmed_up).toBe(true);
+
+  // Done survives a reload, and the warm-up can be opened again.
+  await page.reload();
+  await expect(page.locator('main section.ex-card').first()).toHaveClass(/current/);
+  await warm.locator('button.ex-line').click();
+  await expect(warm).toHaveClass(/current/);
+  await expect(warm.getByRole('button', { name: 'Warm-up done' })).toHaveCount(0);
+});
+
+test('going straight to a lift folds the warm-up away', async ({ page }) => {
+  await startSession(page, 'Upper A', { warmedUp: false });
+  const warm = page.locator('main section.warm-card');
+  await page.locator('main section.ex-card').first().locator('button.ex-line').click();
+  await expect(warm).toHaveClass(/folded/);
+  await logSet(page, 0, { kg: 60, reps: 8 });
+  await expect(warm.locator('.ex-line-sum')).toHaveText('4 parts · about 8 min');
+  expect((await stored(page)).active.warmed_up).toBeUndefined();
 });
 
 test('the Tag keeps one height from set to rest', async ({ page }) => {
