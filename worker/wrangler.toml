@@ -7,18 +7,21 @@ compatibility_date = "2026-11-01"
 # e.g. https://<your-github-username>.github.io. The local addresses are for testing builds.
 ALLOWED_ORIGINS = "https://sidharthsudhi1.github.io,http://127.0.0.1:8080,http://localhost:8080"
 MODEL = "deepseek-ai/DeepSeek-V4-Flash"
+# The model for /agent; left commented out, /agent uses MODEL.
+# AGENT_MODEL = "deepseek-ai/DeepSeek-V4-Flash-0731"
 MAX_TOKENS = "700"
 
 # Secrets are set with `npx wrangler secret put`, never written here:
 # DEEPINFRA_API_KEY and COACH_CODE.
 
-# At most 10 requests a minute from one IP address.
+# At most 60 requests a minute from one IP address: one coach turn on /agent
+# can make up to 9 model calls.
 [[ratelimits]]
 name = "LIMITER"
 namespace_id = "5001"
 
   [ratelimits.simple]
-  limit = 10
+  limit = 60
   period = 60
 
 # Encrypted cloud backup (/sync). No id is needed here: on the first deploy,

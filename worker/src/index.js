@@ -3,12 +3,15 @@
 // Also keeps the coach's notes up to date (/memory) and stores the app's
 // encrypted backup (/sync). The backup is encrypted on the phone with a key
 // made from the access code, so this Worker can store it but never read it.
+// /agent runs one step of the coach's agent loop (see agent.js).
 //
 // Bindings: BACKUPS is the Workers KV namespace for the backup (see wrangler.toml).
 //
 // Secrets, set with `npx wrangler secret put <NAME>` and never stored in git:
 //   DEEPINFRA_API_KEY  the DeepInfra API key
 //   COACH_CODE         access code the app sends; only you know it
+
+import { AGENT_LIMITS, buildUpstream, shapeResponse, validateAgentBody } from './agent.js';
 
 const DEEPINFRA_URL = 'https://api.deepinfra.com/v1/openai/chat/completions';
 
@@ -201,7 +204,46 @@ async function sync(request, env, cors) {
   return new Response(null, { status: 204, headers: cors });
 }
 
-const ROUTES = { 'POST /coach': 'coach', 'POST /memory': 'memory', 'GET /sync': 'sync', 'PUT /sync': 'sync' };
+/** One step of the agent loop: a single model call, not streamed. */
+async function agent(request, env, cors) {
+  if (Number(request.headers.get('Content-Length') ?? 0) > AGENT_LIMITS.body) return json({ error: 'request too large' }, 400, cors);
+  const text = await request.text();
+  if (text.length > AGENT_LIMITS.body) return json({ error: 'request too large' }, 400, cors);
+  let data;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    return json({ error: 'request is not JSON' }, 400, cors);
+  }
+  const body = validateAgentBody(data);
+  if (typeof body === 'string') return json({ error: body }, 400, cors);
+  let upstream;
+  try {
+    upstream = await fetch(DEEPINFRA_URL, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${env.DEEPINFRA_API_KEY}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify(buildUpstream(body, env)),
+    });
+  } catch {
+    return json({ error: 'coach service unreachable' }, 502, cors);
+  }
+  if (!upstream.ok) return json({ error: `coach service error (${upstream.status})` }, 502, cors);
+  let answer;
+  try {
+    answer = await upstream.json();
+  } catch {
+    return json({ error: 'coach service error (bad answer)' }, 502, cors);
+  }
+  return json(shapeResponse(body, answer), 200, cors);
+}
+
+const ROUTES = {
+  'POST /coach': 'coach',
+  'POST /memory': 'memory',
+  'POST /agent': 'agent',
+  'GET /sync': 'sync',
+  'PUT /sync': 'sync',
+};
 
 export default {
   async fetch(request, env) {
@@ -226,13 +268,14 @@ export default {
     if (!env.COACH_CODE || !(await sameText(request.headers.get('X-Coach-Code') ?? '', env.COACH_CODE))) {
       return json({ error: 'wrong access code' }, 401, cors);
     }
-    // Backups don't spend model tokens, so only coach and memory calls count.
+    // Backups don't spend model tokens, so only coach, memory and agent calls count.
     if (env.LIMITER && route !== 'sync') {
       const { success } = await env.LIMITER.limit({ key: request.headers.get('CF-Connecting-IP') ?? 'unknown' });
       if (!success) return json({ error: 'too many requests, try again in a minute' }, 429, cors);
     }
     if (route === 'sync') return sync(request, env, cors);
     if (route === 'memory') return memory(request, env, cors);
+    if (route === 'agent') return agent(request, env, cors);
     const body = await readBody(request);
     if (typeof body === 'string') return json({ error: body }, 400, cors);
 

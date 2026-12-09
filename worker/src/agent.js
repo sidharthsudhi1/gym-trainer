@@ -5,6 +5,7 @@
 // fixtures in contract/agent, which the engine's tests read too.
 
 export const AGENT_LIMITS = {
+  body: 128_000,
   context: 24_000,
   messages: 32,
   message: 4_000,

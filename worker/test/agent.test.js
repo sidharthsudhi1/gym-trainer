@@ -1,4 +1,4 @@
-import { test } from 'node:test';
+import { beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import {
@@ -13,6 +13,7 @@ import {
   shapeResponse,
   validateAgentBody,
 } from '../src/agent.js';
+import worker from '../src/index.js';
 
 // The contract shared with the engine's tests (contract/agent).
 const CONTRACT = new URL('../../contract/agent/', import.meta.url);
@@ -285,5 +286,91 @@ test('a check answer that is not a usable verdict counts as a pass', () => {
   );
   for (const content of ['Looks good to me.', '{"verdict":"maybe","problems":[]}', '{"verdict":"revise","problems":[]}', '{"verdict":"revise"}', null]) {
     assert.deepEqual(shapeResponse(check, said(content)), { verdict: 'pass', problems: [], fallback: true, usage }, String(content));
+  }
+});
+
+// The route itself, through the Worker, with the model service mocked.
+const SITE = 'https://sidharthsudhi1.github.io';
+const KEY = 'test-deepinfra-key';
+let calls;
+let upstream;
+beforeEach(() => {
+  calls = [];
+  upstream = () => Response.json(Object.fromEntries(fixtures('upstream'))['act-tool-calls']);
+  globalThis.fetch = async (url, init) => {
+    calls.push({ url, init, body: JSON.parse(init.body) });
+    return upstream();
+  };
+});
+
+const env = (extra = {}) => ({
+  ALLOWED_ORIGINS: SITE,
+  MODEL,
+  DEEPINFRA_API_KEY: KEY,
+  COACH_CODE: 'squat-2026',
+  LIMITER: { limit: async () => ({ success: true }) },
+  ...extra,
+});
+
+const post = (body, { origin = SITE, code = 'squat-2026', e = env() } = {}) => {
+  const headers = { 'Content-Type': 'application/json' };
+  if (origin) headers.Origin = origin;
+  if (code !== null) headers['X-Coach-Code'] = code;
+  const init = { method: 'POST', headers, body: typeof body === 'string' ? body : JSON.stringify(body) };
+  return worker.fetch(new Request('https://coach.example.workers.dev/agent', init), e);
+};
+
+test('POST /agent makes one model call and returns the shaped answer', async () => {
+  const res = await post(first);
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get('Access-Control-Allow-Origin'), SITE);
+  assert.equal(res.headers.get('Content-Type'), 'application/json');
+  assert.deepEqual(await res.json(), Object.fromEntries(fixtures('responses'))['act-tool-calls']);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].url, 'https://api.deepinfra.com/v1/openai/chat/completions');
+  assert.equal(calls[0].init.headers.Authorization, `Bearer ${KEY}`);
+  assert.deepEqual(calls[0].body, buildUpstream(first, env()));
+});
+
+test('/agent sits behind the same site, access code and rate limit as /coach', async () => {
+  assert.equal((await post(first, { origin: 'https://evil.example' })).status, 403);
+  assert.equal((await post(first, { code: null })).status, 401);
+  assert.equal((await post(first, { code: 'squat-2025' })).status, 401);
+  assert.equal((await post(first, { e: env({ LIMITER: { limit: async () => ({ success: false }) } }) })).status, 429);
+  assert.equal(calls.length, 0);
+});
+
+test('bad /agent bodies are refused before the model is called', async () => {
+  const cases = [
+    ['{not json', 'request is not JSON'],
+    [JSON.stringify({ ...first, context: 'x'.repeat(AGENT_LIMITS.body) }), 'request too large'],
+    [{ ...first, step: 'stream' }, 'unknown step'],
+  ];
+  for (const [body, reason] of cases) {
+    const res = await post(body);
+    assert.equal(res.status, 400, reason);
+    assert.deepEqual(await res.json(), { error: reason });
+  }
+  assert.equal(calls.length, 0);
+});
+
+test('model service failures come back as 502 without the key', async () => {
+  const failures = [
+    [() => new Response('{"error":"bad key test-deepinfra-key"}', { status: 401 }), 'coach service error (401)'],
+    [() => new Response('<html>busy</html>'), 'coach service error (bad answer)'],
+    [
+      () => {
+        throw new TypeError('fetch failed');
+      },
+      'coach service unreachable',
+    ],
+  ];
+  for (const [answer, error] of failures) {
+    upstream = answer;
+    const res = await post(first);
+    assert.equal(res.status, 502, error);
+    const text = await res.text();
+    assert.ok(!text.includes(KEY), error);
+    assert.deepEqual(JSON.parse(text), { error });
   }
 });

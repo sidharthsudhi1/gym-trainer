@@ -19,7 +19,8 @@ const CODE = process.env.NEXT_SET_CODE;
 const URL = process.env.COACH_URL;
 // Must be one of the Worker's ALLOWED_ORIGINS; the local test address is.
 const ORIGIN = process.env.COACH_ORIGIN ?? 'http://localhost:8080';
-// The Worker allows 10 model requests a minute from one address.
+// Stays under the Worker's limit of model requests a minute from one address
+// (10 before /agent was added, 60 after).
 const PAUSE_MS = Number(process.env.COACH_PAUSE_MS ?? 7000);
 
 const rejudge = process.argv.includes('--rejudge');
