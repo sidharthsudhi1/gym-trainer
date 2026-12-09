@@ -49,6 +49,14 @@ async function send(body) {
   return { reply: call.reply, seconds };
 }
 
+// Canned answers to the lookup tools, for the contract's sample athlete.
+const LOOKUP = {
+  week_status:
+    'Week 4 of 6. Done: Upper A (Mon 7 Dec). Left: Lower A, Upper B, Lower B. ' +
+    'Hard sets so far, against a target of 12: Chest 3, Back 3, Shoulders 0, Quads 0, Hamstrings 0, Glutes 0.',
+  exercise_history: 'Bench Press, 2 Dec: 60 kg × 10, 10, 9 (2 reps in reserve). Next: 62.5 kg × 8, because the last session reached the top of the 6–10 range.',
+};
+
 const checks = [
   [
     'route returns a valid intent for 3 messages',
@@ -75,18 +83,37 @@ const checks = [
   [
     'act(change) calls propose_change with arguments that parse',
     async () => {
-      const { reply, seconds } = await send(contract('requests/act-first'));
-      const call = reply.tool_calls.find((c) => c.function.name === 'propose_change');
-      let args = null;
-      try {
-        args = JSON.parse(call?.function.arguments ?? '');
-      } catch {
-        // Reported below.
+      // As in the app's loop, a lookup gets an answer and the model goes on: up to 3 rounds.
+      const body = contract('requests/act-first');
+      const times = [];
+      const notes = [];
+      for (let round = 1; round <= 3; round++) {
+        const { reply, seconds } = await send(body);
+        times.push(seconds);
+        const call = reply.tool_calls.find((c) => c.function.name === 'propose_change');
+        if (call) {
+          let args = null;
+          try {
+            args = JSON.parse(call.function.arguments);
+          } catch {
+            // Not JSON: a fail.
+          }
+          notes.push(`round ${round}: propose_change ${call.function.arguments}`);
+          return { ok: kinds.includes(args?.change), times, notes };
+        }
+        if (!reply.tool_calls.length) {
+          notes.push(`round ${round}: no tool call; text "${short(reply.content)}"`);
+          return { ok: false, times, notes };
+        }
+        notes.push(`round ${round}: ${reply.tool_calls.map((c) => `${c.function.name} ${c.function.arguments}`).join(', ')}`);
+        body.messages = [
+          ...body.messages,
+          { role: 'assistant', content: reply.content, tool_calls: reply.tool_calls },
+          ...reply.tool_calls.map((c) => ({ role: 'tool', tool_call_id: c.id, content: LOOKUP[c.function.name] ?? 'OK.' })),
+        ];
       }
-      const ok = kinds.includes(args?.change);
-      const notes = call ? [`propose_change ${call.function.arguments}`] : [];
-      if (!call) notes.push(`no propose_change call; tools ${JSON.stringify(reply.tool_calls.map((c) => c.function.name))}; text "${short(reply.content)}"`);
-      return { ok, times: [seconds], notes };
+      notes.push('no propose_change call in 3 rounds');
+      return { ok: false, times, notes };
     },
   ],
   [
