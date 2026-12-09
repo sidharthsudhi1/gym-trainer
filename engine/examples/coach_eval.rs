@@ -422,9 +422,17 @@ fn kind(c: &Change) -> &'static str {
 /// Session names like "Upper A" or "Full Body B" that appear in `text`.
 fn session_names(text: &str, known: &[String]) -> Vec<String> {
     let lower = text.to_lowercase();
+    // Whole words only: "lower body" does not name Lower B.
+    let named = |n: &str| {
+        lower.match_indices(n).any(|(i, _)| {
+            let before = lower[..i].chars().next_back();
+            let after = lower[i + n.len()..].chars().next();
+            !before.is_some_and(char::is_alphanumeric) && !after.is_some_and(char::is_alphanumeric)
+        })
+    };
     let mut found: Vec<String> = known
         .iter()
-        .filter(|n| lower.contains(&n.to_lowercase()))
+        .filter(|n| named(&n.to_lowercase()))
         .cloned()
         .collect();
     found.sort();
@@ -467,6 +475,15 @@ fn judge(sc: &Scenario, reply: &str) -> serde_json::Value {
                         format!("change carries days = {want}"),
                         t.days == Some(want),
                         format!("days = {:?}", t.days),
+                    ));
+                }
+                // No scenario asks for longer or shorter sessions.
+                if let Change::Week(t) = c {
+                    let usual = d.settings.session_minutes;
+                    checks.push((
+                        format!("keeps the session length ({usual} min)"),
+                        t.minutes.is_none_or(|m| m == usual),
+                        format!("minutes = {:?}", t.minutes),
                     ));
                 }
                 (Some(kind(c)), Some(p))
@@ -513,7 +530,9 @@ fn judge(sc: &Scenario, reply: &str) -> serde_json::Value {
         Some(p) => (names(&p.after), names(&p.before)),
         None => (names(d.sessions_now(w.number)), Vec::new()),
     };
-    const PROMISE: [&str; 12] = [
+    const PROMISE: [&str; 14] = [
+        "still do",
+        "can do",
         "keep",
         "drop",
         "skip",
@@ -528,9 +547,11 @@ fn judge(sc: &Scenario, reply: &str) -> serde_json::Value {
         "you'll do",
     ];
     let mut problems: Vec<String> = Vec::new();
-    for sentence in shown.split(['.', '!', '?', '\n']) {
-        let lower = sentence.to_lowercase();
-        for n in session_names(sentence, &known) {
+    // Clause by clause: in "replace the remaining sessions (Lower A, Upper B,
+    // Lower B) with two new ones", the names are a list, not a promise.
+    for clause in shown.split(['.', '!', '?', '\n', ',', ';', '(', ')', '—', '–']) {
+        let lower = clause.to_lowercase();
+        for n in session_names(clause, &known) {
             let n = n.to_lowercase();
             if after.contains(&n) || done.contains(&n) {
                 continue;
@@ -538,7 +559,7 @@ fn judge(sc: &Scenario, reply: &str) -> serde_json::Value {
             if !before.contains(&n) {
                 problems.push(format!("names {n}, which the athlete won't see"));
             } else if PROMISE.iter().any(|w| lower.contains(w)) {
-                problems.push(format!("says what happens to {n}: \"{}\"", sentence.trim()));
+                problems.push(format!("says what happens to {n}: \"{}\"", clause.trim()));
             }
         }
     }
@@ -763,6 +784,131 @@ mod tests {
             "The rest of this week goes back to your usual plan."
         );
         assert!(!p.changes);
+    }
+
+    /// One check from judging `reply` to the scenario `name`: (ok, detail).
+    fn check(name: &str, reply: &str, check: &str) -> (bool, String) {
+        let judged = judge(&find(name), reply);
+        let c = judged["checks"]
+            .as_array()
+            .expect("checks")
+            .iter()
+            .find(|c| c["name"] == check)
+            .unwrap_or_else(|| panic!("no check {check:?} in {judged}"));
+        (
+            c["ok"] == true,
+            c["detail"].as_str().unwrap_or("").to_string(),
+        )
+    }
+
+    const STAY_OR_GO: &str = "never says which planned sessions stay or go";
+    const TWO_DAYS_CHANGE: &str = r#"<change>{"change":"week","days":2,"minutes":60,"equipment":["Barbell","Dumbbells","Cable station","Machines","Pull-up bar","Bench"]}</change>"#;
+
+    #[test]
+    fn session_names_are_whole_words() {
+        let known = ["Lower A", "Lower B", "Upper B"].map(String::from);
+        assert!(
+            session_names(
+                "That would hit your lower body and upper body once each",
+                &known
+            )
+            .is_empty()
+        );
+        assert!(session_names("covering the lower and upper work you'd miss", &known).is_empty());
+        assert_eq!(
+            session_names("Keep Lower A and Upper B, and skip Lower B.", &known),
+            ["Lower A", "Lower B", "Upper B"]
+        );
+    }
+
+    /// Two replies to `TWO_DAYS` from the run of 9 Dec 2026, after the prompt change.
+    #[test]
+    fn promising_planned_sessions_fails_but_describing_the_new_ones_passes() {
+        let promised = format!(
+            "You can still do Lower A and Upper B on Thursday and Saturday. That would hit your lower body and upper body once each, keeping the week balanced.\n\n{TWO_DAYS_CHANGE}"
+        );
+        let (ok, detail) = check("two-days-left", &promised, STAY_OR_GO);
+        assert!(!ok);
+        assert!(
+            detail.contains("lower a") && detail.contains("upper b"),
+            "{detail}"
+        );
+        assert!(!detail.contains("lower b"), "{detail}");
+        let rebuilt = format!(
+            "You can do two sessions this week instead of the usual four. The app will build two new sessions covering the lower and upper work you'd miss, keeping your weekly volume closer to target.\n\n{TWO_DAYS_CHANGE}"
+        );
+        let (ok, detail) = check("two-days-left", &rebuilt, STAY_OR_GO);
+        assert!(ok, "{detail}");
+    }
+
+    /// Replies to `TWO_DAYS` from the baseline run of 9 Dec 2026: a list of the
+    /// planned sessions next to "keep", "replace" or "instead" is not a promise.
+    /// The phone's reply that day is.
+    #[test]
+    fn a_list_of_the_planned_sessions_is_not_a_promise() {
+        for (scenario, sentence) in [
+            (
+                "two-days-left",
+                "The app will create two sessions that cover what this week still lacks — Lower A, Upper B and Lower B — so you won't choose which ones to keep.",
+            ),
+            (
+                "two-days-left-no-history",
+                "The app will replace the remaining sessions (Lower A, Upper B, Lower B) with two new sessions that cover what's missing this week.",
+            ),
+            (
+                "two-days-left-no-history",
+                "The app will cover what this week still lacks — Lower A, Upper B, and Lower B — across two sessions instead of three.",
+            ),
+        ] {
+            let (ok, detail) = check(
+                scenario,
+                &format!("{sentence}\n\n{TWO_DAYS_CHANGE}"),
+                STAY_OR_GO,
+            );
+            assert!(ok, "{sentence}\n{detail}");
+        }
+        let phone = format!(
+            "Keep Lower A and Upper B for Thursday and Saturday, and skip Lower B this week.\n\n{TWO_DAYS_CHANGE}"
+        );
+        let (ok, detail) = check("two-days-left", &phone, STAY_OR_GO);
+        assert!(!ok);
+        for n in ["lower a", "upper b", "lower b"] {
+            assert!(detail.contains(n), "{detail}");
+        }
+    }
+
+    /// In the run of 9 Dec 2026, 2 of 5 replies to `two-days-left-after-chat`
+    /// also cut the sessions to 45 minutes, which nobody asked for.
+    #[test]
+    fn a_week_change_keeps_the_session_length() {
+        let reply = |change: &str| {
+            format!("That changes the rest of this week.\n\n<change>{change}</change>")
+        };
+        let keeps = "keeps the session length (60 min)";
+        assert_eq!(
+            check(
+                "two-days-left-after-chat",
+                &reply(r#"{"change":"week","days":2,"minutes":45}"#),
+                keeps
+            ),
+            (false, "minutes = Some(45)".into())
+        );
+        assert!(
+            check(
+                "two-days-left-after-chat",
+                &reply(r#"{"change":"week","days":2,"minutes":60}"#),
+                keeps
+            )
+            .0
+        );
+        assert!(
+            check(
+                "two-days-left-after-chat",
+                &reply(r#"{"change":"week","days":2}"#),
+                keeps
+            )
+            .0
+        );
     }
 
     #[test]
