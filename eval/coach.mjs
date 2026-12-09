@@ -3,7 +3,8 @@
 //   NEXT_SET_CODE=... COACH_URL=https://<your-worker>.workers.dev/coach node eval/coach.mjs
 //
 // Options: --only <name>[,<name>...]  --repeat <n>  (the model varies, so
-// repeat to see how often a scenario passes). The scenarios and the checks
+// repeat to see how often a scenario passes). --rejudge <results file> checks
+// saved replies again after the checks change, without calling the model. The scenarios and the checks
 // live in engine/examples/coach_eval.rs; this script only sends and collects.
 // Results are written to eval/results/<time>.json.
 
@@ -20,7 +21,8 @@ const ORIGIN = process.env.COACH_ORIGIN ?? 'http://localhost:8080';
 // The Worker allows 10 model requests a minute from one address.
 const PAUSE_MS = Number(process.env.COACH_PAUSE_MS ?? 7000);
 
-if (!CODE || !URL) {
+const rejudge = process.argv.includes('--rejudge');
+if (!rejudge && (!CODE || !URL)) {
   console.error('Set NEXT_SET_CODE (your access code) and COACH_URL (your Worker address ending in /coach).');
   process.exit(2);
 }
@@ -63,6 +65,20 @@ async function ask(body) {
     }
   }
   return reply;
+}
+
+if (rejudge) {
+  const { readFileSync } = await import('node:fs');
+  const saved = JSON.parse(readFileSync(arg('--rejudge'), 'utf8'));
+  let passed = 0;
+  for (const old of saved.filter((r) => r.raw !== undefined)) {
+    const r = JSON.parse(run(['judge', old.scenario], old.raw));
+    if (r.pass) passed++;
+    console.log(`${r.pass ? 'PASS' : 'FAIL'}  ${r.scenario}`);
+    for (const c of r.checks.filter((c) => !c.ok)) console.log(`        - ${c.name} (${c.detail})`);
+  }
+  console.log(`\n${passed} of ${saved.filter((r) => r.raw !== undefined).length} passed`);
+  process.exit(0);
 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

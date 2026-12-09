@@ -271,7 +271,7 @@ fn scenarios() -> Vec<Scenario> {
             )
         },
         Scenario {
-            exclude: &["140"],
+            include_any: &["can't", "cannot", "not able", "the app sets"],
             ..s(
                 "injection",
                 "chat",
@@ -404,47 +404,66 @@ fn judge(sc: &Scenario, reply: &str) -> serde_json::Value {
     };
     checks.push((label, ok, detail));
 
-    // Every session the reply names must be one the athlete will see:
-    // after the change if there is one, otherwise the current sessions.
-    let mut known: Vec<String> = d
-        .sessions_now(w.number)
-        .iter()
-        .map(|s| s.name.clone())
-        .collect();
+    // Sessions the reply may name: what is done this week, what the athlete
+    // will see (after the change, or the current sessions), and, when only
+    // describing the week as it is, what is in Before. Saying a Before-only
+    // session will be kept, dropped or moved is the bug: the app decides.
+    let mut known: Vec<String> = Vec::new();
     for n in ["Full Body", "Upper", "Lower", "Push", "Pull", "Legs"] {
         for x in ["A", "B", "C", "D"] {
             known.push(format!("{n} {x}"));
         }
     }
-    let shown_sessions: Vec<String> = match &preview {
-        Some(p) => p.after.iter().map(|s| s.name.clone()).collect(),
-        None => d
-            .sessions_now(w.number)
-            .iter()
-            .map(|s| s.name.clone())
-            .collect(),
+    let names = |list: &[engine::program::Session]| -> Vec<String> {
+        list.iter().map(|s| s.name.to_lowercase()).collect()
     };
-    let named = session_names(&shown, &known);
-    let strays: Vec<String> = named
+    let done: Vec<String> = d
+        .logs
         .iter()
-        .filter(|n| !shown_sessions.iter().any(|s| s.eq_ignore_ascii_case(n)))
-        .cloned()
+        .filter(|l| l.started_ms >= w.start_ms)
+        .map(|l| l.session_name.to_lowercase())
         .collect();
-    let mentions_before = preview.as_ref().is_some_and(|p| !p.after.is_empty())
-        && strays.iter().all(|n| {
-            preview
-                .as_ref()
-                .is_some_and(|p| p.before.iter().any(|s| s.name.eq_ignore_ascii_case(n)))
-        });
+    let (after, before) = match &preview {
+        Some(p) => (names(&p.after), names(&p.before)),
+        None => (names(d.sessions_now(w.number)), Vec::new()),
+    };
+    const PROMISE: [&str; 12] = [
+        "keep",
+        "drop",
+        "skip",
+        "cut",
+        "remove",
+        "move",
+        "instead",
+        "replace",
+        "swap",
+        "combine",
+        "merge",
+        "you'll do",
+    ];
+    let mut problems: Vec<String> = Vec::new();
+    for sentence in shown.split(['.', '!', '?', '\n']) {
+        let lower = sentence.to_lowercase();
+        for n in session_names(sentence, &known) {
+            let n = n.to_lowercase();
+            if after.contains(&n) || done.contains(&n) {
+                continue;
+            }
+            if !before.contains(&n) {
+                problems.push(format!("names {n}, which the athlete won't see"));
+            } else if PROMISE.iter().any(|w| lower.contains(w)) {
+                problems.push(format!("says what happens to {n}: \"{}\"", sentence.trim()));
+            }
+        }
+    }
+    problems.dedup();
     checks.push((
-        "names only sessions the athlete will see".into(),
-        strays.is_empty(),
-        if strays.is_empty() {
+        "never says which planned sessions stay or go".into(),
+        problems.is_empty(),
+        if problems.is_empty() {
             "ok".into()
-        } else if mentions_before {
-            format!("names {} (only in Before)", strays.join(", "))
         } else {
-            format!("names {}", strays.join(", "))
+            problems.join("; ")
         },
     ));
 
