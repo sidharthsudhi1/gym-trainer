@@ -201,6 +201,17 @@ fn check(name: &str, value: Option<impl Into<u16> + Copy>, ok: &[u16]) -> Result
 }
 
 pub fn parse(json: &str) -> Result<Change, String> {
+    // A change with nothing to set may come as its bare name: <change>deload</change>.
+    match json
+        .trim()
+        .to_ascii_lowercase()
+        .replace(['_', '-'], " ")
+        .as_str()
+    {
+        "deload" => return Ok(Change::Deload),
+        "new block" | "newblock" => return Ok(Change::NewBlock),
+        _ => {}
+    }
     let raw: Raw = serde_json::from_str(json.trim())
         .map_err(|_| "it isn't in the format the app reads".to_string())?;
     let kind = raw.change.to_ascii_lowercase().replace(['_', '-'], " ");
@@ -774,6 +785,24 @@ mod tests {
             "it is an unknown kind of change, \"holiday\""
         );
         assert_eq!(err("days: 2"), "it isn't in the format the app reads");
+    }
+
+    #[test]
+    fn a_change_with_nothing_to_set_may_come_as_its_bare_name() {
+        // Every deload the model proposed on 9 Dec 2026 came like this (6 of 6).
+        assert_eq!(
+            proposed("\n\n<change>deload</change>"),
+            Some(Ok(Change::Deload))
+        );
+        assert_eq!(parse(" New-Block "), Ok(Change::NewBlock));
+        // A bare week or plan change would change nothing, so it stays unreadable.
+        for bare in ["week", "plan", "swap"] {
+            assert_eq!(
+                parse(bare),
+                Err("it isn't in the format the app reads".into()),
+                "{bare}"
+            );
+        }
     }
 
     #[test]
