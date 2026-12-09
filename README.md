@@ -2,7 +2,7 @@
 
 An offline-first workout app (PWA) written in Rust. It builds a weekly training plan from the research on muscle growth and strength, starts each workout with a warm-up, logs your sets with a rest timer, shows how to do every exercise, and tracks weekly volume per muscle. No account and no running cost: your data stays on your phone, with an optional encrypted backup through your own coach server.
 
-**Live:** [sidharthsudhi1.github.io/gym-trainer](https://sidharthsudhi1.github.io/gym-trainer/). Add it to your home screen and it works offline.
+**Live:** [sidharthsudhi1.github.io/next-set](https://sidharthsudhi1.github.io/next-set/). Add it to your home screen and it works offline.
 
 - Weights are in kilograms only.
 - The AI coach is optional. Everything else works without it.
@@ -24,11 +24,11 @@ The live site's coach belongs to its author and needs their access code. To use 
 
 Everything below happens in a web browser. You need a free [GitHub](https://github.com/signup) account. You don't need to install anything.
 
-1. Open [this repository](https://github.com/sidharthsudhi1/gym-trainer) and click **Fork**, then **Create fork**.
+1. Open [this repository](https://github.com/sidharthsudhi1/next-set) and click **Fork**, then **Create fork**.
 2. In your fork, open the **Actions** tab and click **I understand my workflows, go ahead and enable them**.
 3. Open **Settings**, then **Pages** in the left menu. Under **Build and deployment**, set **Source** to **GitHub Actions**.
 4. Open the **Actions** tab, click **Deploy to GitHub Pages** on the left, then **Run workflow**, then the green **Run workflow** button.
-5. Wait for the run to show a green tick, about 5 minutes. Your app is now live at `https://<your-github-username>.github.io/gym-trainer/`.
+5. Wait for the run to show a green tick, about 5 minutes. Your app is now live at `https://<your-github-username>.github.io/next-set/`.
 
 Your copy rebuilds itself whenever its `main` branch changes. To get later updates from this repository, open your fork on GitHub and click **Sync fork**.
 
@@ -133,7 +133,7 @@ The browser suite covers planning, logging, the rest timer, workout summaries an
 
 `app/dist` is a plain static site, so any free static host works (Cloudflare Pages, GitHub Pages, Netlify). They all serve HTTPS, which the service worker needs. If the site lives under a subpath, such as a GitHub Pages project site, build with `trunk build --release --public-url /<repo-name>/`.
 
-This repo deploys itself to GitHub Pages. On every push to `main`, [`.github/workflows/pages.yml`](.github/workflows/pages.yml) runs the rules tests, builds with `--public-url /gym-trainer/` and publishes `app/dist`. Pull requests run the same build without publishing.
+This repo deploys itself to GitHub Pages. On every push to `main`, [`.github/workflows/pages.yml`](.github/workflows/pages.yml) runs the rules tests, builds with `--public-url /next-set/` and publishes `app/dist`. Pull requests run the same build without publishing.
 
 ### Coach from the terminal
 
