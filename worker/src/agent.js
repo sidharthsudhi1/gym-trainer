@@ -257,3 +257,70 @@ export function validateAgentBody(data) {
     ...(revise !== undefined && { revise }),
   };
 }
+
+const format = (name, schema) => ({ type: 'json_schema', json_schema: { name, strict: true, schema } });
+const object = (properties) => ({ type: 'object', properties, required: Object.keys(properties), additionalProperties: false });
+const ROUTE_FORMAT = format('route', object({ intent: { type: 'string', enum: Object.keys(TOOLS_BY_INTENT) } }));
+const CHECK_FORMAT = format(
+  'check',
+  object({
+    verdict: { type: 'string', enum: ['pass', 'revise'] },
+    problems: {
+      type: 'array',
+      items: object({ rule: { type: 'string', enum: ['R1', 'R2', 'R3', 'R4', 'R5'] }, quote: { type: 'string' }, fix: { type: 'string' } }),
+    },
+  }),
+);
+
+/** The DeepInfra request (OpenAI format, not streamed) for one validated /agent request. */
+export function buildUpstream(body, env) {
+  const base = { model: env.AGENT_MODEL || env.MODEL, stream: false };
+  if (body.step === 'route') {
+    // A transcript, so the router sorts the conversation instead of joining it.
+    const said = body.messages
+      .slice(-4)
+      .map((m) => `${m.role === 'user' ? 'Athlete' : 'Coach'}: ${m.content}`)
+      .join('\n');
+    return {
+      ...base,
+      temperature: 0,
+      max_tokens: 60,
+      response_format: ROUTE_FORMAT,
+      messages: [
+        { role: 'system', content: ROUTER },
+        { role: 'user', content: `Conversation:\n${said}` },
+      ],
+    };
+  }
+  if (body.step === 'check') {
+    const asked = body.messages.at(-1).content;
+    return {
+      ...base,
+      temperature: 0,
+      max_tokens: 300,
+      response_format: CHECK_FORMAT,
+      messages: [
+        { role: 'system', content: CHECKER },
+        { role: 'user', content: `Athlete: ${asked}\n\nDraft: ${body.draft}\n\nEvidence: ${body.evidence}\n\n# Athlete data\n${body.context}` },
+      ],
+    };
+  }
+  const messages = [
+    { role: 'system', content: `${STYLE}\n\n${SPECIALISTS[body.intent]}\n\n# Athlete data\n${body.context}` },
+    ...body.messages,
+  ];
+  if (body.revise) {
+    const problems = body.revise.map((p) => `- ${p}`).join('\n');
+    messages.push({ role: 'user', content: `[Reviewer, not the athlete] Rewrite your last reply to fix these problems:\n${problems}` });
+  }
+  const allowed = TOOLS_BY_INTENT[body.intent];
+  return {
+    ...base,
+    temperature: 0.3,
+    max_tokens: 700,
+    messages,
+    // The last round still lists the tools, so every call in a turn starts the same way.
+    tools: TOOLS.filter((t) => allowed.includes(t.function.name)),
+    tool_choice: body.final ? 'none' : 'auto',
+  };
+}

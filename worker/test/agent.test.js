@@ -1,7 +1,17 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
-import { AGENT_LIMITS, CHECKER, ROUTER, SPECIALISTS, STYLE, TOOLS, TOOLS_BY_INTENT, validateAgentBody } from '../src/agent.js';
+import {
+  AGENT_LIMITS,
+  CHECKER,
+  ROUTER,
+  SPECIALISTS,
+  STYLE,
+  TOOLS,
+  TOOLS_BY_INTENT,
+  buildUpstream,
+  validateAgentBody,
+} from '../src/agent.js';
 
 // The contract shared with the engine's tests (contract/agent).
 const CONTRACT = new URL('../../contract/agent/', import.meta.url);
@@ -134,4 +144,85 @@ test('propose_change offers exactly the names the engine reads', () => {
   assert.deepEqual(properties.equipment.items.enum, names.equipment);
   assert.deepEqual(properties.focus.items.enum, names.muscles);
   assert.deepEqual(properties.spare.items.enum, names.joints);
+});
+
+const MODEL = 'deepseek-ai/DeepSeek-V4-Flash';
+const names = (tools) => tools.map((t) => t.function.name).sort();
+
+test('route asks for one intent as JSON, from the last 4 messages only', () => {
+  const said = ['one', 'two', 'three', 'four', 'five'].map((content, i) => ({ role: i % 2 ? 'assistant' : 'user', content }));
+  const up = buildUpstream({ ...route, messages: said }, { MODEL });
+  assert.equal(up.model, MODEL);
+  assert.equal(up.stream, false);
+  assert.equal(up.temperature, 0);
+  assert.equal(up.max_tokens, 60);
+  assert.equal(up.response_format.type, 'json_schema');
+  assert.deepEqual(up.response_format.json_schema.schema.properties.intent.enum, Object.keys(TOOLS_BY_INTENT));
+  assert.deepEqual(up.messages, [
+    { role: 'system', content: ROUTER },
+    { role: 'user', content: 'Conversation:\nCoach: two\nAthlete: three\nCoach: four\nAthlete: five' },
+  ]);
+  assert.equal(up.tools, undefined);
+});
+
+test('act gives the specialist the shared rules first, then its task, the card and its own tools', () => {
+  const up = buildUpstream(first, { MODEL });
+  assert.equal(up.stream, false);
+  assert.equal(up.temperature, 0.3);
+  assert.equal(up.max_tokens, 700);
+  assert.equal(up.response_format, undefined);
+  assert.deepEqual(up.messages[0], {
+    role: 'system',
+    content: `${STYLE}\n\n${SPECIALISTS.change}\n\n# Athlete data\n${first.context}`,
+  });
+  assert.deepEqual(up.messages.slice(1), first.messages);
+  assert.equal(up.tool_choice, 'auto');
+  assert.deepEqual(names(up.tools), [...TOOLS_BY_INTENT.change].sort());
+  for (const intent of Object.keys(TOOLS_BY_INTENT)) {
+    assert.deepEqual(names(buildUpstream({ ...first, intent }, { MODEL }).tools), [...TOOLS_BY_INTENT[intent]].sort(), intent);
+  }
+});
+
+test('a final round turns the tools off but still lists them', () => {
+  const up = buildUpstream(request('act-final'), { MODEL });
+  assert.equal(up.tool_choice, 'none');
+  assert.deepEqual(names(up.tools), [...TOOLS_BY_INTENT.change].sort());
+});
+
+test('a revision passes the problems on as the reviewer, not the athlete', () => {
+  const up = buildUpstream(revise, { MODEL });
+  assert.deepEqual(up.messages.slice(1, -1), revise.messages);
+  assert.deepEqual(up.messages.at(-1), {
+    role: 'user',
+    content: `[Reviewer, not the athlete] Rewrite your last reply to fix these problems:\n- ${revise.revise[0]}`,
+  });
+  assert.equal(up.tool_choice, 'auto');
+});
+
+test('check sends the message, draft, evidence and card to the checker, for a JSON verdict', () => {
+  const up = buildUpstream(check, { MODEL });
+  assert.equal(up.stream, false);
+  assert.equal(up.temperature, 0);
+  assert.equal(up.max_tokens, 300);
+  assert.equal(up.response_format.type, 'json_schema');
+  const { properties } = up.response_format.json_schema.schema;
+  assert.deepEqual(properties.verdict.enum, ['pass', 'revise']);
+  assert.deepEqual(properties.problems.items.properties.rule.enum, ['R1', 'R2', 'R3', 'R4', 'R5']);
+  assert.deepEqual(up.messages, [
+    { role: 'system', content: CHECKER },
+    {
+      role: 'user',
+      content: `Athlete: ${check.messages[0].content}\n\nDraft: ${check.draft}\n\nEvidence: ${check.evidence}\n\n# Athlete data\n${check.context}`,
+    },
+  ]);
+  assert.equal(up.tools, undefined);
+});
+
+test('AGENT_MODEL picks the model, and MODEL is the fallback', () => {
+  const other = 'deepseek-ai/DeepSeek-V4-Flash-0731';
+  for (const body of [route, first, check]) {
+    assert.equal(buildUpstream(body, { MODEL, AGENT_MODEL: other }).model, other);
+    assert.equal(buildUpstream(body, { MODEL, AGENT_MODEL: '' }).model, MODEL);
+    assert.equal(buildUpstream(body, { MODEL }).model, MODEL);
+  }
 });
