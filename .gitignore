@@ -12,7 +12,13 @@
 # macOS, and local notes: README.md is the only published markdown
 .DS_Store
 CLAUDE.md
+DESIGN.md
+PRODUCT.md
 docs/
 # Local agent tooling state (ruflo hooks)
 .claude-flow/
 .swarm/
+# Local Claude Code settings
+.claude/
+# Local design tool state (Impeccable)
+.impeccable/

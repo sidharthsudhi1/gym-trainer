@@ -1,8 +1,57 @@
 # Next Set
 
-An offline-first workout app (PWA) written in Rust. It builds a weekly training plan from the research on muscle growth and strength, logs your sets with a rest timer, and tracks weekly volume per muscle. No account and no running cost: your data stays on your phone, with an optional encrypted backup through your own coach server.
+An offline-first workout app (PWA) written in Rust. It builds a weekly training plan from the research on muscle growth and strength, starts each workout with a warm-up, logs your sets with a rest timer, shows how to do every exercise, and tracks weekly volume per muscle. No account and no running cost: your data stays on your phone, with an optional encrypted backup through your own coach server.
 
 **Live:** [sidharthsudhi1.github.io/gym-trainer](https://sidharthsudhi1.github.io/gym-trainer/). Add it to your home screen and it works offline.
+
+- Weights are in kilograms only.
+- The AI coach is optional. Everything else works without it.
+- This is a personal project, shared as is. Issues and pull requests are welcome, but there is no promise of support.
+- The app gives general training guidance. It is not medical advice: check with a doctor or physio before you train with an injury or a health condition.
+
+## Use it
+
+You don't need to set anything up. Open the live link on your phone and add it to your home screen:
+
+- iPhone: open the site in Safari, tap Share, then Add to Home Screen.
+- Android: open the site in Chrome and tap Install app.
+
+Your data lives in that phone's browser storage. Phones can clear website data, so export a backup file from Settings every week or two, or set up cloud backup (part of the coach, below).
+
+The live site's coach belongs to its author and needs their access code. To use the coach and cloud backup yourself, make your own copy and add your own coach.
+
+## Make your own copy
+
+Everything below happens in a web browser. You need a free [GitHub](https://github.com/signup) account. You don't need to install anything.
+
+1. Open [this repository](https://github.com/sidharthsudhi1/gym-trainer) and click **Fork**, then **Create fork**.
+2. In your fork, open the **Actions** tab and click **I understand my workflows, go ahead and enable them**.
+3. Open **Settings**, then **Pages** in the left menu. Under **Build and deployment**, set **Source** to **GitHub Actions**.
+4. Open the **Actions** tab, click **Deploy to GitHub Pages** on the left, then **Run workflow**, then the green **Run workflow** button.
+5. Wait for the run to show a green tick, about 5 minutes. Your app is now live at `https://<your-github-username>.github.io/gym-trainer/`.
+
+Your copy rebuilds itself whenever its `main` branch changes. To get later updates from this repository, open your fork on GitHub and click **Sync fork**.
+
+## Add the AI coach (optional)
+
+The coach also gives you encrypted cloud backup. You need three free accounts: GitHub (from above), [Cloudflare](https://dash.cloudflare.com/sign-up) and [DeepInfra](https://deepinfra.com). DeepInfra charges per answer, well under a tenth of a cent each. Do these steps in order.
+
+**1. Get a DeepInfra key.** Sign in to DeepInfra, add a payment method if asked, and create an API key. Copy it somewhere safe for step 4.
+
+**2. Let your site call your coach.** In your fork on GitHub, open the `worker` folder, then `wrangler.toml`. Click the pencil icon to edit it. On the `ALLOWED_ORIGINS` line, replace `sidharthsudhi1` with your GitHub username. Click **Commit changes**.
+
+**3. Create the coach on Cloudflare.** In the Cloudflare dashboard, open **Workers & Pages**, click **Create**, and choose to import a repository. Connect your GitHub account when asked, and pick your fork. In the build settings, set **Root directory** to `worker`, then deploy. Cloudflare creates the backup storage by itself. When it finishes, copy your coach's address. It looks like `https://gym-trainer-coach.<your-name>.workers.dev`.
+
+**4. Add your two secrets.** In Cloudflare, open your coach (**gym-trainer-coach**), then **Settings**, then **Variables and Secrets**. Add two values, each with type **Secret**:
+
+- `DEEPINFRA_API_KEY`: the key from step 1.
+- `COACH_CODE`: an access code you make up, such as a long phrase. Save it in a password manager. Without it, nobody can open your cloud backup, including you.
+
+**5. Point your app at your coach.** In your fork on GitHub, open **Settings**, then **Secrets and variables**, then **Actions**. Open the **Variables** tab and click **New repository variable**. Set the name to `COACH_URL` and the value to your coach's address with `/coach` on the end, for example `https://gym-trainer-coach.<your-name>.workers.dev/coach`. Then run the workflow again, as in step 4 of "Make your own copy".
+
+**6. Sign in on your phone.** Open your app, go to the Coach tab, and enter the same access code. It stays on the phone and is never part of a backup.
+
+Cloudflare redeploys your coach whenever your fork changes, and keeps your secrets.
 
 ## The rules it follows
 
@@ -20,17 +69,36 @@ An offline-first workout app (PWA) written in Rust. It builds a weekly training 
 
 Weekly volume uses the fractional method: a set counts fully for its main muscle and half for each helper muscle. Warm-up sets don't count toward volume, records or progression; drop sets count toward volume only. Focus muscles aim 4 weekly sets higher (never past 20) and get sets first when time runs short. Spared joints leave out the exercises that load them most (deep loaded knee bends, heavy hinges and bent-over rows, overhead and deep-stretch pressing, extensions behind the head, straight bars); this is a cautious default, not medical advice. Swaps made "every time" or from the Program screen last through new plans until forgotten. When the chosen days, session length or equipment can't meet a target, the plan says which muscle falls short and by how much.
 
-## Layout
+## How to do each exercise
+
+Every exercise and warm-up move has written form cues and one short demo video, under How to do it. The videos are embedded from YouTube in privacy-enhanced mode (`youtube-nocookie.com`). They load only while How to do it is open, so YouTube sees nothing from the app until you open one. Nothing else in the app goes to a third party, apart from the coach if you set it up.
+
+## AI coach
+
+The Coach tab answers questions about your training, reviews a finished workout, runs a weekly check-in and explains the next session's weights. It sees your settings, plan, this session's targets, this week so far and your recent workouts, and is told to stay within the rules above. The weights and reps themselves still come from the rules engine, not the model.
+
+When your week goes off plan, tell the coach ("only two days left this week", "hotel gym with dumbbells", "my knee hurts on squats"). It can propose one change: the rest of this week only, the plan for good, a swap, a deload or a new block. The app checks the change, makes the new sessions with the same rules, and shows them before and after with the weekly sets that change. Nothing changes until you tap Apply. A change to this week counts the sets you already did; the usual plan comes back the next Monday, and Today has a button to go back to it sooner.
+
+Answers come from an open model (DeepSeek V4 Flash) on [DeepInfra](https://deepinfra.com), through a small Cloudflare Worker in `worker/`. The Worker keeps the API key off the phone, accepts only your site and your access code, allows 10 requests a minute per address, and caps each answer at 700 tokens. DeepInfra [says](https://docs.deepinfra.com/account/data-privacy) inference inputs are not stored. Hosting stays free; each answer costs well under a tenth of a cent in DeepInfra fees.
+
+The coach remembers. After each answer it updates a short list of lasting notes (an injury, a schedule limit, a preference), and it reads them before every answer. You can see and forget them in Settings. The chat itself is saved too, so it survives a reload and moves with your backup. The notes are kept to 40, the chat to the last 1,000 messages.
+
+Cloud backup uses the same Worker. The app encrypts all its data on the phone (AES-256-GCM, with a key made from your access code by PBKDF2 at 600,000 rounds) and stores it in Workers KV. The Worker can store it but cannot read it. The app backs up 15 seconds after a change and when it goes to the background. On a new phone, enter the same access code and everything comes back. If two phones were used apart, their workouts, notes and chats are merged; settings and plan come from whichever changed last. Keep the access code in a password manager: without it the backup cannot be opened.
+
+## For developers
+
+### Layout
 
 ```
 engine/   Pure Rust: exercise catalogue, plan generator, volume, workout log, backup format
 app/      Leptos UI compiled to WebAssembly with Trunk, plus manifest, service worker, icons
-worker/   Cloudflare Worker that relays coach questions to DeepInfra
+worker/   Cloudflare Worker that relays coach questions to DeepInfra and stores the encrypted backup
+e2e/      Playwright browser tests
 ```
 
 All training logic lives in `engine`, so it is tested natively with `cargo test` and no browser.
 
-## Build and run
+### Build and run
 
 Needs rustup with the WebAssembly target, and Trunk:
 
@@ -50,54 +118,44 @@ cd app && trunk build --release   # static site in app/dist
 
 To try it on your phone over the same Wi-Fi, run `trunk serve --address 0.0.0.0` and open `http://<your-mac-ip>:8080`. Offline mode needs HTTPS, so it only starts working once the site is deployed.
 
-## Tests
+### Tests
 
 ```sh
 cargo test -p engine          # rules: unit tests, every settings combination, edge cases
 cd e2e && npm install && npx playwright install chromium webkit
 npm run build && npm test     # app in Android Chrome and iPhone Safari engines
-cd worker && npm test         # coach proxy: origin, access code, limits, forwarding, notes, backup storage
+cd ../worker && npm test      # coach proxy: origin, access code, limits, forwarding, notes, backup storage
 ```
 
 The browser suite covers planning, logging, the rest timer, workout summaries and records, progress, backup and import, coach notes and chat history, encrypted cloud backup and merging two phones, offline use, updates, a subpath deploy, accessibility (axe, WCAG 2.1 AA), reduced motion, small screens, two open copies, memory and two years of history on a slowed CPU.
 
-## Deploy for free
+### Deploy elsewhere
 
 `app/dist` is a plain static site, so any free static host works (Cloudflare Pages, GitHub Pages, Netlify). They all serve HTTPS, which the service worker needs. If the site lives under a subpath, such as a GitHub Pages project site, build with `trunk build --release --public-url /<repo-name>/`.
 
 This repo deploys itself to GitHub Pages. On every push to `main`, [`.github/workflows/pages.yml`](.github/workflows/pages.yml) runs the rules tests, builds with `--public-url /gym-trainer/` and publishes `app/dist`. Pull requests run the same build without publishing.
 
-## AI coach
+### Coach from the terminal
 
-The Coach tab answers questions about your training, reviews a finished workout, runs a weekly check-in and explains the next session's weights. It sees your settings, plan, this session's targets, this week so far and your recent workouts, and is told to stay within the rules above. The weights and reps themselves still come from the rules engine, not the model.
+Instead of the Cloudflare dashboard, you can deploy the Worker with Node.js:
 
-When your week goes off plan, tell the coach ("only two days left this week", "hotel gym with dumbbells", "my knee hurts on squats"). It can propose one change: the rest of this week only, the plan for good, a swap, a deload or a new block. The app checks the change, makes the new sessions with the same rules, and shows them before and after with the weekly sets that change. Nothing changes until you tap Apply. A change to this week counts the sets you already did; the usual plan comes back the next Monday, and Today has a button to go back to it sooner.
+```sh
+cd worker && npm install && npx wrangler login
+npx wrangler deploy                          # creates the backup storage on the first deploy
+npx wrangler secret put DEEPINFRA_API_KEY
+npx wrangler secret put COACH_CODE
+gh variable set COACH_URL --body https://<your-worker>.workers.dev/coach
+```
 
-Answers come from an open model (DeepSeek V4 Flash) on [DeepInfra](https://deepinfra.com), through a small Cloudflare Worker in `worker/`. The Worker keeps the API key off the phone, accepts only this site and your access code, allows 10 requests a minute per address, and caps each answer at 700 tokens. DeepInfra [says](https://docs.deepinfra.com/account/data-privacy) inference inputs are not stored. Hosting stays free; each answer costs well under a tenth of a cent in DeepInfra fees.
-
-The coach remembers. After each answer it updates a short list of lasting notes (an injury, a schedule limit, a preference), and it reads them before every answer. You can see and forget them in Settings. The chat itself is saved too, so it survives a reload and moves with your backup. The notes are kept to 40, the chat to the last 1,000 messages.
-
-Cloud backup uses the same Worker. The app encrypts all its data on the phone (AES-256-GCM, with a key made from your access code by PBKDF2 at 600,000 rounds) and stores it in Workers KV. The Worker can store it but cannot read it. The app backs up 15 seconds after a change and when it goes to the background. On a new phone, enter the same access code and everything comes back. If two phones were used apart, their workouts, notes and chats are merged; settings and plan come from whichever changed last. Keep the access code in a password manager: without it the backup cannot be opened.
-
-To run your own coach:
-
-1. `cd worker && npm install && npx wrangler login`
-2. `npx wrangler deploy` and note the `workers.dev` address it prints.
-3. `npx wrangler secret put DEEPINFRA_API_KEY`, then `npx wrangler secret put COACH_CODE` with a long phrase of your choice.
-4. `gh variable set COACH_URL --body https://<your-worker>.workers.dev/coach`, then run the Pages workflow again.
-5. For cloud backup: `npx wrangler kv namespace create BACKUPS`, paste the id it prints into the `[[kv_namespaces]]` block at the end of `worker/wrangler.toml`, uncomment it, and run `npx wrangler deploy` again.
-6. On your phone, open the Coach tab and enter the same access code. It stays on the phone and is never part of a backup.
-
-## Install on a phone
-
-- iPhone: open the site in Safari, tap Share, then Add to Home Screen.
-- Android: open the site in Chrome and tap Install app.
-
-Data lives in that phone's browser storage, and in the encrypted cloud backup once an access code is set. Phones can clear website data, so without cloud backup, export a backup file from Settings every week or two.
+The first deploy may write the new namespace id into `wrangler.toml`. You don't need it there, so discard that change rather than commit it.
 
 ## Credits
 
 Icons are drawn after [Lucide](https://lucide.dev/license) (ISC licence). The rest timer ring, number counters, confetti, fade-in and button shimmer are rewrites of [Magic UI](https://github.com/magicuidesign/magicui/blob/main/LICENSE.md) components (MIT licence) in Leptos and plain CSS. They all stand still when the phone asks for reduced motion.
+
+Demo videos are embedded from YouTube, mostly from Renaissance Periodization's exercise library and otherwise from other coaches' form tutorials. They belong to their creators and are not covered by this project's licence. The app links to them and does not copy them.
+
+Animations use [anime.js](https://animejs.com) (MIT licence, `app/vendor/anime.LICENSE.md`). Numbers and headings use [Barlow Condensed](https://fonts.google.com/specimen/Barlow+Condensed) (SIL Open Font Licence, `app/fonts/OFL.txt`).
 
 ## Licence
 
