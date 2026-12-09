@@ -5,6 +5,9 @@
 //!   coach_eval request <name>       the request body the app would send
 //!   coach_eval judge <name>         reads the coach's reply on stdin and
 //!                                   prints the checks as JSON
+//!   coach_eval summary              reads a run's judged results on stdin
+//!                                   and prints how many runs of each
+//!                                   scenario passed, and which checks failed
 //!
 //! Each scenario builds an athlete with the engine itself, on a fixed date
 //! (Wednesday 9 December 2026, UTC), so the data is the same on every run.
@@ -576,6 +579,62 @@ fn judge(sc: &Scenario, reply: &str) -> serde_json::Value {
     })
 }
 
+/// How a run went (`eval/coach.mjs` saves the results): runs passed, the
+/// scenarios that passed every run (pass^k), each scenario's runs, and how
+/// many runs failed each check, most first.
+fn summary(results: &[serde_json::Value]) -> String {
+    // (scenario, runs passed, runs), in the order they ran.
+    let mut scenarios: Vec<(&str, usize, usize)> = Vec::new();
+    let mut failed: Vec<(&str, usize)> = Vec::new();
+    for r in results {
+        let name = r["scenario"].as_str().unwrap_or("?");
+        let pass = usize::from(r["pass"] == true);
+        match scenarios.iter_mut().find(|s| s.0 == name) {
+            Some(s) => {
+                s.1 += pass;
+                s.2 += 1;
+            }
+            None => scenarios.push((name, pass, 1)),
+        }
+        let mut why: Vec<&str> = r["checks"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|c| c["ok"] == false)
+            .filter_map(|c| c["name"].as_str())
+            .collect();
+        if r.get("error").is_some() {
+            why.push("no reply (the request failed)");
+        }
+        for w in why {
+            match failed.iter_mut().find(|f| f.0 == w) {
+                Some(f) => f.1 += 1,
+                None => failed.push((w, 1)),
+            }
+        }
+    }
+    failed.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
+    let passed: usize = scenarios.iter().map(|s| s.1).sum();
+    let every = scenarios.iter().filter(|s| s.1 == s.2).count();
+    let mut lines = vec![
+        format!("Runs passed: {passed} of {}", results.len()),
+        format!(
+            "Scenarios that passed every run: {every} of {}",
+            scenarios.len()
+        ),
+    ];
+    lines.extend(
+        scenarios
+            .iter()
+            .map(|(name, passed, runs)| format!("  {passed}/{runs}  {name}")),
+    );
+    if !failed.is_empty() {
+        lines.push("Failed checks, by number of runs:".into());
+        lines.extend(failed.iter().map(|(name, n)| format!("  {n}  {name}")));
+    }
+    lines.join("\n")
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args
@@ -597,8 +656,17 @@ fn main() {
                 .expect("reply on stdin");
             println!("{}", judge(&find(name), &reply));
         }
+        ["summary"] => {
+            let mut text = String::new();
+            std::io::stdin()
+                .read_to_string(&mut text)
+                .expect("results on stdin");
+            let results: Vec<serde_json::Value> =
+                serde_json::from_str(&text).expect("a list of judged runs");
+            println!("{}", summary(&results));
+        }
         _ => {
-            eprintln!("usage: coach_eval list | request <name> | judge <name>");
+            eprintln!("usage: coach_eval list | request <name> | judge <name> | summary");
             std::process::exit(2);
         }
     }
@@ -702,5 +770,61 @@ mod tests {
         assert!(earlier.contains("deload"));
         assert!(proposed(earlier).is_none());
         assert!(matches!(sc.expect, Expect::Kind("deload")));
+    }
+
+    /// One judged run, as `eval/coach.mjs` saves it, failing `failed`.
+    fn run(scenario: &str, failed: &[&str]) -> serde_json::Value {
+        let mut checks = vec![serde_json::json!({ "name": "at most 150 words", "ok": true })];
+        checks.extend(
+            failed
+                .iter()
+                .map(|c| serde_json::json!({ "name": c, "ok": false })),
+        );
+        serde_json::json!({ "scenario": scenario, "pass": failed.is_empty(), "checks": checks })
+    }
+
+    #[test]
+    fn summary_passes_a_scenario_only_when_every_run_passes() {
+        let results = [
+            run("two-days-left", &[]),
+            run(
+                "two-days-left",
+                &["change carries days = 2", "change changes something"],
+            ),
+            run("two-days-left", &["change carries days = 2"]),
+            run("one-extra-day", &[]),
+            run("one-extra-day", &[]),
+            serde_json::json!({ "scenario": "one-extra-day", "pass": false, "error": "coach answered 429", "checks": [] }),
+            run("keep-plan", &[]),
+            run("keep-plan", &[]),
+            run("keep-plan", &[]),
+        ];
+        assert_eq!(
+            summary(&results).lines().collect::<Vec<_>>(),
+            [
+                "Runs passed: 6 of 9",
+                "Scenarios that passed every run: 1 of 3",
+                "  1/3  two-days-left",
+                "  2/3  one-extra-day",
+                "  3/3  keep-plan",
+                "Failed checks, by number of runs:",
+                "  2  change carries days = 2",
+                "  1  change changes something",
+                "  1  no reply (the request failed)",
+            ]
+        );
+    }
+
+    #[test]
+    fn summary_lists_no_failed_checks_when_none_failed() {
+        let results = [run("thanks", &[]), run("thanks", &[])];
+        assert_eq!(
+            summary(&results).lines().collect::<Vec<_>>(),
+            [
+                "Runs passed: 2 of 2",
+                "Scenarios that passed every run: 1 of 1",
+                "  2/2  thanks",
+            ]
+        );
     }
 }

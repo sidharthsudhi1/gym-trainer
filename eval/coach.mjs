@@ -3,7 +3,8 @@
 //   NEXT_SET_CODE=... COACH_URL=https://<your-worker>.workers.dev/coach node eval/coach.mjs
 //
 // Options: --only <name>[,<name>...]  --repeat <n>  (the model varies, so
-// repeat to see how often a scenario passes). --rejudge <results file> checks
+// repeat to see how often a scenario passes; the summary counts a scenario as
+// passing only when every run passed). --rejudge <results file> checks
 // saved replies again after the checks change, without calling the model. The scenarios and the checks
 // live in engine/examples/coach_eval.rs; this script only sends and collects.
 // Results are written to eval/results/<time>.json.
@@ -70,14 +71,14 @@ async function ask(body) {
 if (rejudge) {
   const { readFileSync } = await import('node:fs');
   const saved = JSON.parse(readFileSync(arg('--rejudge'), 'utf8'));
-  let passed = 0;
+  const judged = [];
   for (const old of saved.filter((r) => r.raw !== undefined)) {
     const r = JSON.parse(run(['judge', old.scenario], old.raw));
-    if (r.pass) passed++;
+    judged.push(r);
     console.log(`${r.pass ? 'PASS' : 'FAIL'}  ${r.scenario}`);
     for (const c of r.checks.filter((c) => !c.ok)) console.log(`        - ${c.name} (${c.detail})`);
   }
-  console.log(`\n${passed} of ${saved.filter((r) => r.raw !== undefined).length} passed`);
+  console.log(`\n${run(['summary'], JSON.stringify(judged)).trimEnd()}`);
   process.exit(0);
 }
 
@@ -102,11 +103,10 @@ for (const name of names) {
   }
 }
 
-const passed = results.filter((r) => r.pass).length;
-console.log(`\n${passed} of ${results.length} passed`);
 const dir = join(ROOT, 'eval', 'results');
 mkdirSync(dir, { recursive: true });
 const file = join(dir, `${new Date().toISOString().replaceAll(':', '-')}.json`);
 writeFileSync(file, JSON.stringify(results, null, 2));
+console.log(`\n${run(['summary'], JSON.stringify(results)).trimEnd()}`);
 console.log(`Replies and checks: ${file}`);
-process.exitCode = passed === results.length ? 0 : 1;
+process.exitCode = results.every((r) => r.pass) ? 0 : 1;
