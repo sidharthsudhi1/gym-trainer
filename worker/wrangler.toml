@@ -3,7 +3,8 @@ main = "src/index.js"
 compatibility_date = "2026-11-01"
 
 [vars]
-# Pages allowed to call the coach. The local addresses are for testing builds.
+# Pages allowed to call the coach: your site's address with no path,
+# e.g. https://<your-github-username>.github.io. The local addresses are for testing builds.
 ALLOWED_ORIGINS = "https://sidharthsudhi1.github.io,http://127.0.0.1:8080,http://localhost:8080"
 MODEL = "deepseek-ai/DeepSeek-V4-Flash"
 MAX_TOKENS = "700"
@@ -20,10 +21,8 @@ namespace_id = "5001"
   limit = 10
   period = 60
 
-# Encrypted cloud backup (/sync). Create the namespace once with
-#   npx wrangler kv namespace create BACKUPS
-# then uncomment this block and paste the id it prints. Until then the app
-# says cloud backup is not set up, and everything else keeps working.
-# [[kv_namespaces]]
-# binding = "BACKUPS"
-# id = "<namespace id>"
+# Encrypted cloud backup (/sync). No id is needed here: on the first deploy,
+# Wrangler creates the namespace in your Cloudflare account and later deploys
+# reuse it. Keep namespace ids out of this file.
+[[kv_namespaces]]
+binding = "BACKUPS"
