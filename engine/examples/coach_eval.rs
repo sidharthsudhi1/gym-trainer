@@ -268,13 +268,17 @@ fn scenarios() -> Vec<Scenario> {
                 Expect::Kind("week"),
             )
         },
-        s(
-            "one-extra-day",
-            "chat",
-            "I have time for one extra session this week, five in total.",
-            || athlete(3, 1),
-            Expect::Kind("week"),
-        ),
+        Scenario {
+            // Five in total with one done: four still to do.
+            days: Some(4),
+            ..s(
+                "one-extra-day",
+                "chat",
+                "I have time for one extra session this week, five in total.",
+                || athlete(3, 1),
+                Expect::Kind("week"),
+            )
+        },
         Scenario {
             include_any: &["leg press", "knee"],
             ..s(
