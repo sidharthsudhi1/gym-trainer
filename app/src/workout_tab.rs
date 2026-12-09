@@ -18,6 +18,7 @@ use engine::log::{
 };
 use engine::program::{PlannedExercise, Session, fmt_rest};
 use engine::progression::{Step, next_target};
+use engine::warmup::{self, Move, minutes, warm_up};
 use leptos::{
     html::{Input, P},
     prelude::*,
@@ -572,14 +573,19 @@ struct Menus {
     set_open: RwSignal<bool>,
     exercise: RwSignal<Option<usize>>,
     exercise_open: RwSignal<bool>,
-    how: RwSignal<Option<usize>>,
+    /// The exercise or warm-up move How to do it is open for.
+    how: RwSignal<Option<String>>,
     how_open: RwSignal<bool>,
 }
 
-/// The exercise the user chose by tapping it or ticking one of its sets.
-/// `None` follows the session order.
+/// What the user opened by hand. `ex` is the exercise chosen by tapping it
+/// or ticking one of its sets, `None` to follow the session order; `warm`
+/// is the warm-up, reopened by tapping it.
 #[derive(Clone, Copy)]
-struct Focus(RwSignal<Option<usize>>);
+struct Focus {
+    ex: RwSignal<Option<usize>>,
+    warm: RwSignal<bool>,
+}
 
 #[component]
 pub fn ActiveWorkout() -> impl IntoView {
@@ -597,7 +603,10 @@ pub fn ActiveWorkout() -> impl IntoView {
         how_open: RwSignal::new(false),
     };
     provide_context(menus);
-    let focus = Focus(RwSignal::new(None));
+    let focus = Focus {
+        ex: RwSignal::new(None),
+        warm: RwSignal::new(false),
+    };
     provide_context(focus);
     // Rebuild the cards only when exercises or set counts change, never while
     // typing: rebuilding an input would close the phone keyboard.
@@ -625,7 +634,7 @@ pub fn ActiveWorkout() -> impl IntoView {
     // The set to do next: the first one not ticked in the chosen exercise,
     // otherwise the first one not ticked in session order.
     let next_set = Memo::new(move |_| {
-        let chosen = focus.0.get();
+        let chosen = focus.ex.get();
         state.with(|d| {
             let w = d.active.as_ref()?;
             let undone = |ei: usize| {
@@ -639,14 +648,44 @@ pub fn ActiveWorkout() -> impl IntoView {
                 .or_else(|| (0..w.exercises.len()).find_map(undone))
         })
     });
-    // The one exercise shown open: the chosen one, even when finished, so a
-    // done set can be corrected; otherwise the one the next set belongs to.
-    let open_ex = Memo::new(move |_| focus.0.get().or_else(|| next_set.get().map(|(ei, _)| ei)));
+    // The warm-up is open when chosen, and at the start until it's done or
+    // a set is ticked.
+    let warm_open = Memo::new(move |_| {
+        focus.warm.get()
+            || (focus.ex.get().is_none()
+                && state.with(|d| {
+                    d.active
+                        .as_ref()
+                        .is_some_and(|w| !w.warmed_up && sets_done(w) == 0)
+                }))
+    });
+    let warm_moves =
+        Memo::new(move |_| shape.with(|s| warm_up(s.iter().map(|(id, _)| id.as_str()))));
+    let warm_note = Memo::new(move |_| {
+        warm_open
+            .get()
+            .then(|| format!("Warm up first: about {} min.", minutes(&warm_moves.get())))
+    });
+    // Otherwise one exercise is open: the chosen one, even when finished, so
+    // a done set can be corrected; otherwise the one the next set belongs to.
+    let open_ex = Memo::new(move |_| {
+        if warm_open.get() {
+            return None;
+        }
+        focus.ex.get().or_else(|| next_set.get().map(|(ei, _)| ei))
+    });
     // Bring the open exercise into view under the Tag whenever it changes,
-    // and on resuming the workout.
+    // and on resuming the workout; the warm-up when it's reopened.
     Effect::new(move |_| {
         let Some(ei) = open_ex.get() else { return };
-        request_animation_frame(move || scroll_to_exercise(ei));
+        request_animation_frame(move || scroll_to(&format!("ex-{ei}")));
+    });
+    Effect::new(move |was_open: Option<bool>| {
+        let open = warm_open.get();
+        if open && was_open == Some(false) {
+            request_animation_frame(|| scroll_to("warm-up"));
+        }
+        open
     });
     let title = move || {
         state.with(|d| {
@@ -743,7 +782,7 @@ pub fn ActiveWorkout() -> impl IntoView {
                         {elapsed}
                     </span>
                 </header>
-                <WorkoutTag next_set />
+                <WorkoutTag next_set warm_note />
                 <div
                     class="wk-bar"
                     role="progressbar"
@@ -764,6 +803,7 @@ pub fn ActiveWorkout() -> impl IntoView {
             </div>
             {advice.map(|a| view! { <p class="advice">{a}</p> })}
             <div class="ex-list">
+                <WarmUpCard warm_open moves=warm_moves />
                 {move || {
                     shape
                         .get()
@@ -815,7 +855,11 @@ enum Shows {
 /// The workout's Tag: the set to do, the rest countdown, then GO. Its number
 /// rolls into place each time it changes to something new.
 #[component]
-fn WorkoutTag(next_set: Memo<Option<(usize, usize)>>) -> impl IntoView {
+fn WorkoutTag(
+    next_set: Memo<Option<(usize, usize)>>,
+    /// Replaces the reason while the warm-up is open.
+    warm_note: Memo<Option<String>>,
+) -> impl IntoView {
     let state = expect_context::<RwSignal<AppData>>();
     let timer = expect_context::<RestTimer>();
     // Exercise, "Set 2 of 3" (with its type), weight and reps of the next set.
@@ -967,7 +1011,7 @@ fn WorkoutTag(next_set: Memo<Option<(usize, usize)>>) -> impl IntoView {
                     fallback=move || {
                         view! {
                             <p class="tag-why">
-                                {move || (shows.get() != Shows::Done).then(why).flatten()}
+                                {move || warm_note.get().or_else(|| (shows.get() != Shows::Done).then(why).flatten())}
                             </p>
                         }
                     }
@@ -990,11 +1034,11 @@ fn WorkoutTag(next_set: Memo<Option<(usize, usize)>>) -> impl IntoView {
     }
 }
 
-/// Scrolls an exercise's card to just under the sticky Tag.
-fn scroll_to_exercise(ei: usize) {
+/// Scrolls a card to just under the sticky Tag.
+fn scroll_to(id: &str) {
     let doc = document();
     let (Some(card), Some(sticky)) = (
-        doc.get_element_by_id(&format!("ex-{ei}")),
+        doc.get_element_by_id(id),
         doc.query_selector(".wk-sticky").ok().flatten(),
     ) else {
         return;
@@ -1109,7 +1153,10 @@ fn ExerciseCard(ei: usize, n: usize, open_ex: Memo<Option<usize>>) -> impl IntoV
                                 let (text, done) = folded.get();
                                 format!("{name}: {text}{}", if done { ", done" } else { "" })
                             }
-                            on:click=move |_| focus.0.set(Some(ei))
+                            on:click=move |_| {
+                                focus.warm.set(false);
+                                focus.ex.set(Some(ei));
+                            }
                         ></button>
                     }
                     .into_any()
@@ -1180,6 +1227,7 @@ fn OpenExercise(ei: usize, n: usize) -> impl IntoView {
     let rep_hint = format!("{}–{}", planned.rep_min, planned.rep_max);
     let rir_hint = format!("{}–{}", planned.rir_min, planned.rir_max);
     let rest_s = planned.rest_s;
+    let how_id = planned.exercise_id.clone();
     let count = Memo::new(move |_| {
         state.with(|d| {
             d.active
@@ -1238,7 +1286,7 @@ fn OpenExercise(ei: usize, n: usize) -> impl IntoView {
                 class="link"
                 aria-haspopup="dialog"
                 on:click=move |_| {
-                    menus.how.set(Some(ei));
+                    menus.how.set(Some(how_id.clone()));
                     menus.how_open.set(true);
                 }
             >
@@ -1272,41 +1320,47 @@ fn OpenExercise(ei: usize, n: usize) -> impl IntoView {
     .into_any()
 }
 
-/// How to do an exercise: every form cue, the muscles it works, the joints
-/// it loads, and a demo.
+/// How to do an exercise (every form cue, the muscles it works, the joints
+/// it loads) or a warm-up move, with its demo.
 #[component]
 fn HowTo() -> impl IntoView {
-    let state = expect_context::<RwSignal<AppData>>();
     let menus = expect_context::<Menus>();
     move || {
-        let id = state.with_untracked(|d| {
-            let ei = menus.how.get()?;
-            d.active
-                .as_ref()?
-                .exercises
-                .get(ei)
-                .map(|e| e.planned.exercise_id.clone())
-        })?;
-        let ex = exercise(&id)?;
-        let steps = cues(&id)
-            .iter()
-            .map(|c| view! { <li>{*c}</li> })
-            .collect_view();
-        let works = std::iter::once(ex.primary)
-            .chain(ex.secondary.iter().copied())
-            .map(|m| m.name())
-            .collect::<Vec<_>>()
-            .join(", ");
-        let loads = strains(&id)
-            .iter()
-            .map(|j| j.name())
-            .collect::<Vec<_>>()
-            .join(", ");
+        let id = menus.how.get()?;
+        let ex = exercise(&id);
+        let (name, steps) = match (ex, warmup::find(&id)) {
+            (Some(ex), _) => (ex.name, cues(&id)),
+            (None, Some(m)) => (m.name, m.cues),
+            (None, None) => return None,
+        };
+        let steps = steps.iter().map(|c| view! { <li>{*c}</li> }).collect_view();
+        let facts = ex.map(|ex| {
+            let works = std::iter::once(ex.primary)
+                .chain(ex.secondary.iter().copied())
+                .map(|m| m.name())
+                .collect::<Vec<_>>()
+                .join(", ");
+            let loads = strains(&id)
+                .iter()
+                .map(|j| j.name())
+                .collect::<Vec<_>>()
+                .join(", ");
+            view! {
+                <dl class="how-facts">
+                    <dt>"Works"</dt>
+                    <dd>{works}</dd>
+                    {(!loads.is_empty()).then(|| view! {
+                        <dt>"Loads"</dt>
+                        <dd>{loads}</dd>
+                    })}
+                </dl>
+            }
+        });
         // The player exists only while the sheet is open, so closing it
         // stops the video.
         let video = demo(&id).map(|v| {
             let src = format!("https://www.youtube-nocookie.com/embed/{v}?playsinline=1&rel=0");
-            let title = format!("{} demo", ex.name);
+            let title = format!("{name} demo");
             view! {
                 <div class="how-video">
                     <Show when=move || menus.how_open.get()>
@@ -1321,18 +1375,139 @@ fn HowTo() -> impl IntoView {
             }
         });
         Some(view! {
-            <h3 class="how-name">{ex.name}</h3>
+            <h3 class="how-name">{name}</h3>
             {video}
             <ol class="how-steps">{steps}</ol>
-            <dl class="how-facts">
-                <dt>"Works"</dt>
-                <dd>{works}</dd>
-                {(!loads.is_empty()).then(|| view! {
-                    <dt>"Loads"</dt>
-                    <dd>{loads}</dd>
-                })}
-            </dl>
+            {facts}
         })
+    }
+}
+
+/// The general warm-up, first in the list: open at the start, then folded
+/// to a line once it's done or a set is ticked.
+#[component]
+fn WarmUpCard(warm_open: Memo<bool>, moves: Memo<Vec<&'static Move>>) -> impl IntoView {
+    let state = expect_context::<RwSignal<AppData>>();
+    let menus = expect_context::<Menus>();
+    let focus = expect_context::<Focus>();
+    let done = Memo::new(move |_| state.with(|d| d.active.as_ref().is_some_and(|w| w.warmed_up)));
+    let length = move || format!("about {} min", minutes(&moves.get()));
+    let finish = move |_| {
+        state.update(|d| {
+            if let Some(w) = d.active.as_mut() {
+                w.warmed_up = true;
+            }
+        });
+        focus.warm.set(false);
+        focus.ex.set(None);
+    };
+    let open_view = move || {
+        let rows = moves
+            .get()
+            .into_iter()
+            .map(|m| {
+                view! {
+                    <li>
+                        <button
+                            class="warm-move"
+                            aria-haspopup="dialog"
+                            on:click=move |_| {
+                                menus.how.set(Some(m.id.to_string()));
+                                menus.how_open.set(true);
+                            }
+                        >
+                            <span class="warm-name">{m.name}</span>
+                            " "
+                            <span class="warm-dose">{m.dose}</span>
+                            <span class="sr-only">", how to do it"</span>
+                        </button>
+                    </li>
+                }
+            })
+            .collect_view();
+        view! {
+            <div class="ex-head">
+                <div class="ex-title">
+                    <h3>"Warm-up"</h3>
+                    <span class="ex-muscle">{length}</span>
+                </div>
+            </div>
+            <p class="warm-hint">"Tap a move to see how."</p>
+            <ul class="warm-moves">{rows}</ul>
+            <div class="ex-foot">
+                <Show when=move || !done.get()>
+                    <button class="primary" on:click=finish>
+                        "Warm-up done"
+                    </button>
+                </Show>
+                <details class="why">
+                    <summary>"Why warm up?"</summary>
+                    <p>
+                        "A warm-up improved performance in 79% of the measures studied ("
+                        <a href="https://doi.org/10.1519/JSC.0b013e3181c643a0" target="_blank" rel="noopener">
+                            "Fradkin et al. 2010"
+                        </a>
+                        "). Easy cardio first, then moves through a full range, is the order the research recommends: moving warm-ups help strength and power, while long held stretches can sap them ("
+                        <a href="https://doi.org/10.1136/bjsports-2014-094228" target="_blank" rel="noopener">
+                            "McCrary et al. 2015"
+                        </a>
+                        "; "
+                        <a href="https://doi.org/10.1007/s00421-011-1879-2" target="_blank" rel="noopener">
+                            "Behm and Chaouachi 2011"
+                        </a>
+                        ")."
+                    </p>
+                </details>
+            </div>
+        }
+    };
+    let summary = move || {
+        if done.get() {
+            "Done".to_string()
+        } else {
+            let n = moves.with(Vec::len);
+            format!(
+                "{n} {} · {}",
+                if n == 1 { "part" } else { "parts" },
+                length()
+            )
+        }
+    };
+    view! {
+        <section
+            class="card warm-card"
+            id="warm-up"
+            class:current=warm_open
+            class:folded=move || !warm_open.get()
+            class:complete=done
+        >
+            {move || {
+                if warm_open.get() {
+                    open_view().into_any()
+                } else {
+                    view! {
+                        <div class="ex-line-text">
+                            <h3>"Warm-up"</h3>
+                            <span class="ex-line-sum">{summary}</span>
+                        </div>
+                        <Show when=move || done.get()>
+                            <span class="ex-line-done" aria-hidden="true">
+                                <Svg icon=Icon::Check />
+                            </span>
+                        </Show>
+                        <button
+                            class="ex-line"
+                            aria-label=move || format!("Warm-up: {}", summary())
+                            on:click=move |_| {
+                                focus.ex.set(None);
+                                focus.warm.set(true);
+                            }
+                        ></button>
+                    }
+                    .into_any()
+                }
+            }}
+        </section>
     }
 }
 
@@ -1446,7 +1621,8 @@ fn SetRow(
                 .and_then(|w| w.exercises.get(ei))
                 .is_some_and(|e| e.sets.iter().all(|s| s.done))
         });
-        focus.0.set((!finished).then_some(ei));
+        focus.warm.set(false);
+        focus.ex.set((!finished).then_some(ei));
     };
 
     // Swipe left to reveal Delete. A drag that starts mostly vertical is a scroll.
@@ -1702,7 +1878,7 @@ fn ExerciseMenu() -> impl IntoView {
             }
         });
         // Options belong to the open exercise, so it stays open as it moves.
-        focus.0.set(Some(to));
+        focus.ex.set(Some(to));
         close();
     };
     let confirm_remove = RwSignal::new(false);
@@ -1716,7 +1892,7 @@ fn ExerciseMenu() -> impl IntoView {
                 w.remove_exercise(ei);
             }
         });
-        focus.0.set(None);
+        focus.ex.set(None);
         close();
     };
 

@@ -93,8 +93,9 @@ export async function seed(page, data) {
   await expect(page.locator('nav.tabs button')).toHaveCount(4);
 }
 
-/** Starts the session card whose heading starts with `name`. */
-export async function startSession(page, name) {
+/** Starts the session card whose heading starts with `name`. Most tests are
+ *  about the lifts, so the warm-up is marked done unless `warmedUp` is false. */
+export async function startSession(page, name, { warmedUp = true } = {}) {
   await tab(page, 'Today');
   // A finish summary hides the sessions until Done.
   const done = page.locator('section.summary').getByRole('button', { name: 'Done' });
@@ -104,6 +105,7 @@ export async function startSession(page, name) {
   // The readiness check is optional: start without answering.
   await page.getByRole('dialog', { name: 'How do you feel?' }).getByRole('button', { name: 'Start workout' }).click();
   await expect(page.locator('h2.page')).toHaveText(name);
+  if (warmedUp) await page.getByRole('button', { name: 'Warm-up done' }).click();
 }
 
 /** Fills one set row and ticks it. */

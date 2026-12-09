@@ -61,12 +61,14 @@ test('a new set restarts the countdown', async ({ page }) => {
 
 test('keeps time behind the bar and while the phone sleeps', async ({ page }) => {
   await logSet(page, 0, { kg: 60, reps: 8 });
+  const logged = await page.evaluate(() => Date.now());
   await tab(page, 'Progress');
   const bar = page.locator('.wk-mini');
   await expect(bar).toContainText('Rest 2:00');
   await expect(bar).toContainText('Upper A');
   // A sleeping phone pauses timers; the countdown is based on the clock, not ticks.
-  await page.clock.pauseAt(new Date('2026-12-01T10:01:30'));
+  // Asleep for 89 s after the set, however long the steps before took.
+  await page.clock.pauseAt(logged + 89_000);
   await page.clock.resume();
   await page.clock.fastForward(1_000);
   await expect(bar).toContainText(/Rest 0:(2[0-9]|30)/);

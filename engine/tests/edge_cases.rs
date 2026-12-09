@@ -47,6 +47,7 @@ fn workout(started_ms: i64, exercises: Vec<(&str, Vec<SetLog>)>) -> WorkoutLog {
         readiness: None,
         deload: false,
         edited_ms: 0,
+        warmed_up: false,
     }
 }
 

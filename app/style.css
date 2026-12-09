@@ -974,7 +974,8 @@ main.workout {
   transition: transform 0.3s ease;
 }
 
-.ex-card.current {
+.ex-card.current,
+.warm-card.current {
   border-color: var(--accent);
 }
 
@@ -1029,7 +1030,8 @@ main.workout {
 }
 
 /* A folded exercise: one line, the whole card opens it. */
-.ex-card.folded {
+.ex-card.folded,
+.warm-card.folded {
   position: relative;
   display: flex;
   align-items: center;
@@ -1043,7 +1045,8 @@ main.workout {
   min-width: 0;
 }
 
-.ex-card.folded h3 {
+.ex-card.folded h3,
+.warm-card.folded h3 {
   margin: 0;
   font-size: 16px;
 }
@@ -1078,7 +1081,8 @@ button.ex-line:active {
   transform: none;
 }
 
-.ex-card.folded:has(button.ex-line:active) {
+.ex-card.folded:has(button.ex-line:active),
+.warm-card.folded:has(button.ex-line:active) {
   background: var(--chip);
 }
 
@@ -1115,6 +1119,46 @@ button.link {
 .ex-help button.link {
   flex: none;
   margin-left: auto;
+}
+
+/* Warm-up: each move is a row that opens How to do it. */
+.warm-hint {
+  margin: 2px 0 0;
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.warm-moves {
+  margin: 4px 0 8px;
+  padding: 0;
+  list-style: none;
+}
+
+.warm-move {
+  width: 100%;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 0;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+  background: none;
+  text-align: left;
+}
+
+.warm-moves li:last-child .warm-move {
+  border-bottom: 0;
+}
+
+.warm-name {
+  font-weight: 600;
+}
+
+.warm-dose {
+  color: var(--muted);
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
 }
 
 .ex-foot {

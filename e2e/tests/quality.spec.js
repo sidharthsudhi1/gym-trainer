@@ -61,6 +61,8 @@ test.describe('accessibility (Chromium)', () => {
       await check.getByRole('button', { name: 'Low' }).click();
       await scan('readiness check');
       await check.getByRole('button', { name: 'Start workout' }).click();
+      await scan('workout, warm-up');
+      await page.getByRole('button', { name: 'Warm-up done' }).click();
       await logSet(page, 0, { kg: 60, reps: 8, rir: 2 });
       const rested = await page.evaluate(() => Date.now());
       await scan('workout, resting');

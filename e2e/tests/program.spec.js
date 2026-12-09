@@ -45,6 +45,7 @@ test('the deload week halves the sets, lightens the load and says why', async ({
   await expect(check).toContainText('Deload week: half the sets');
   await check.getByRole('button', { name: 'Start workout' }).click();
   await expect(page.locator('main.workout .advice')).toContainText('Deload week: half the sets');
+  await page.getByRole('button', { name: 'Warm-up done' }).click();
   await expect(page.locator('section.wk-tag .tag-why')).toHaveText('Deload week: lighter, so fatigue drops.');
   const saved = await stored(page);
   expect(saved.active.deload).toBe(true);
