@@ -1,5 +1,10 @@
 {
   "verdict": "pass",
   "problems": [],
-  "fallback": true
+  "fallback": true,
+  "usage": {
+    "prompt_tokens": 2140,
+    "completion_tokens": 31,
+    "total_tokens": 2171
+  }
 }

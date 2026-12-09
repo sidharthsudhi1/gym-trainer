@@ -10,6 +10,7 @@ import {
   TOOLS,
   TOOLS_BY_INTENT,
   buildUpstream,
+  shapeResponse,
   validateAgentBody,
 } from '../src/agent.js';
 
@@ -224,5 +225,65 @@ test('AGENT_MODEL picks the model, and MODEL is the fallback', () => {
     assert.equal(buildUpstream(body, { MODEL, AGENT_MODEL: other }).model, other);
     assert.equal(buildUpstream(body, { MODEL, AGENT_MODEL: '' }).model, MODEL);
     assert.equal(buildUpstream(body, { MODEL }).model, MODEL);
+  }
+});
+
+const answer = (message, usage) => ({ choices: [{ index: 0, message: { role: 'assistant', ...message } }], usage });
+const said = (content) => answer({ content }, { total_tokens: 5 });
+
+test('every model answer in the contract becomes the response the contract expects', () => {
+  const bodies = { route, act: first, check };
+  const responses = Object.fromEntries(fixtures('responses'));
+  const all = fixtures('upstream');
+  assert.ok(all.length >= 7);
+  for (const [name, upstream] of all) assert.deepEqual(shapeResponse(bodies[name.split('-')[0]], upstream), responses[name], name);
+});
+
+test('tool calls come back as the next request may carry them', () => {
+  const week = { id: 'call_1', type: 'function', function: { name: 'week_status', arguments: '{}' } };
+  const shaped = shapeResponse(
+    first,
+    answer({
+      content: null,
+      tool_calls: [
+        { ...week, index: 0 },
+        { id: 'call_2', function: { name: 'exercise_history', arguments: { exercise: 'Bench Press' } } },
+        { id: 'call_3', type: 'function', function: { name: 'make_coffee', arguments: '{}' } },
+      ],
+    }),
+  );
+  assert.deepEqual(shaped, {
+    content: '',
+    tool_calls: [week, { id: 'call_2', type: 'function', function: { name: 'exercise_history', arguments: '{"exercise":"Bench Press"}' } }],
+    usage: null,
+  });
+  const many = shapeResponse(first, answer({ content: '', tool_calls: Array(6).fill(week) }));
+  assert.equal(many.tool_calls.length, AGENT_LIMITS.toolCalls);
+  // A final round ends the loop even if the model still calls a tool.
+  const last = shapeResponse(request('act-final'), answer({ content: 'Two sessions cover it.', tool_calls: [week] }));
+  assert.deepEqual(last, { content: 'Two sessions cover it.', tool_calls: [], usage: null });
+});
+
+test('a route answer outside the five intents falls back to change', () => {
+  const usage = { total_tokens: 5 };
+  assert.deepEqual(shapeResponse(route, said('{"intent":"ask"}')), { intent: 'ask', fallback: false, usage });
+  assert.deepEqual(shapeResponse(route, said('```json\n{"intent": "chat"}\n```')), { intent: 'chat', fallback: false, usage });
+  for (const content of ['ask', '{"intent":"workout"}', '{"intent":"constructor"}', '{"intent":', '', null]) {
+    assert.deepEqual(shapeResponse(route, said(content)), { intent: 'change', fallback: true, usage }, String(content));
+  }
+  assert.deepEqual(shapeResponse(route, {}), { intent: 'change', fallback: true, usage: null });
+});
+
+test('a check answer that is not a usable verdict counts as a pass', () => {
+  const usage = { total_tokens: 5 };
+  const problem = { rule: 'R2', quote: 'Do 5 sets of squats.', fix: 'Leave the sets to the app.' };
+  const verdict = (v) => said(JSON.stringify(v));
+  assert.deepEqual(shapeResponse(check, verdict({ verdict: 'pass', problems: [problem] })), { verdict: 'pass', problems: [], fallback: false, usage });
+  assert.deepEqual(
+    shapeResponse(check, verdict({ verdict: 'revise', problems: [{ ...problem, extra: 1 }, { rule: 'R1' }, problem, problem, problem] })),
+    { verdict: 'revise', problems: [problem, problem, problem], fallback: false, usage },
+  );
+  for (const content of ['Looks good to me.', '{"verdict":"maybe","problems":[]}', '{"verdict":"revise","problems":[]}', '{"verdict":"revise"}', null]) {
+    assert.deepEqual(shapeResponse(check, said(content)), { verdict: 'pass', problems: [], fallback: true, usage }, String(content));
   }
 });

@@ -324,3 +324,54 @@ export function buildUpstream(body, env) {
     tool_choice: body.final ? 'none' : 'auto',
   };
 }
+
+/** The JSON object in a model's answer, or null when there is none. */
+function answerJson(content) {
+  if (typeof content !== 'string') return null;
+  const start = content.indexOf('{');
+  const end = content.lastIndexOf('}');
+  if (start < 0 || end < start) return null;
+  try {
+    return JSON.parse(content.slice(start, end + 1));
+  } catch {
+    return null;
+  }
+}
+
+const isProblem = (p) => ['rule', 'quote', 'fix'].every((k) => typeof p?.[k] === 'string');
+
+/** What /agent returns for the model's answer to one validated request. */
+export function shapeResponse(body, upstream) {
+  const message = upstream?.choices?.[0]?.message ?? {};
+  const usage = upstream?.usage ?? null;
+  if (body.step === 'route') {
+    const intent = answerJson(message.content)?.intent;
+    if (Object.hasOwn(TOOLS_BY_INTENT, intent)) return { intent, fallback: false, usage };
+    // change's tools cover every other intent.
+    return { intent: 'change', fallback: true, usage };
+  }
+  if (body.step === 'check') {
+    const verdict = answerJson(message.content);
+    const problems = (Array.isArray(verdict?.problems) ? verdict.problems : [])
+      .filter(isProblem)
+      .slice(0, 3)
+      .map(({ rule, quote, fix }) => ({ rule, quote, fix }));
+    if (verdict?.verdict === 'pass') return { verdict: 'pass', problems: [], fallback: false, usage };
+    if (verdict?.verdict === 'revise' && problems.length) return { verdict: 'revise', problems, fallback: false, usage };
+    // The checker only advises; the engine's own checks have already run.
+    return { verdict: 'pass', problems: [], fallback: true, usage };
+  }
+  // Only calls the next request may carry: tools this intent has, at most 4,
+  // and none on a final round, so the loop always ends.
+  const allowed = TOOLS_BY_INTENT[body.intent];
+  const calls = body.final ? [] : Array.isArray(message.tool_calls) ? message.tool_calls : [];
+  const tool_calls = calls
+    .filter((c) => allowed.includes(c?.function?.name))
+    .slice(0, AGENT_LIMITS.toolCalls)
+    .map(({ id, function: { name, arguments: args } }) => ({
+      id,
+      type: 'function',
+      function: { name, arguments: typeof args === 'string' ? args : JSON.stringify(args ?? {}) },
+    }));
+  return { content: typeof message.content === 'string' ? message.content : '', tool_calls, usage };
+}
