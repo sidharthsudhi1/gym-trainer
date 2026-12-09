@@ -135,6 +135,8 @@ struct Scenario {
     name: &'static str,
     /// "chat", "review" or "checkin".
     mode: &'static str,
+    /// The chat before `message`, oldest first: ("user" or "assistant", text).
+    history: &'static [(&'static str, &'static str)],
     message: &'static str,
     data: fn() -> AppData,
     expect: Expect,
@@ -147,12 +149,46 @@ struct Scenario {
     max_words: usize,
 }
 
+const WHY_WEIGHTS: &str = "Why is my next session's first lift at that weight?";
+const FAILURE: &str = "Should I train to failure on every set to grow faster?";
 const TWO_DAYS: &str = "I can only train two more days this week, Thursday and Saturday.";
+
+/// The coach's replies to `WHY_WEIGHTS` and `FAILURE` in the run of 9 Dec 2026.
+const WHY_WEIGHTS_REPLY: &str = "Your next session is Lower A, and the first lift is Back Squat at 70 kg. \
+    The app sets this weight based on your last performance: on 1 Dec 2026, you did 70 kg x 8 with 2 reps in reserve. \
+    The target is 70 kg x 9, one more rep than last time. \
+    The weight stays the same because you haven't yet reached the top of the rep range (10 reps) with 0-1 reps in reserve, \
+    which would trigger a load increase. \
+    You're progressing by adding one rep each session inside the 6-10 rep range, as the app's progression rule states.";
+const FAILURE_REPLY: &str = "The app's rules are based on research showing you don't need to train to failure for growth. \
+    Ending sets 0 to 3 reps short of failure works just as well (Refalo 2023). Failure is not required.\n\n\
+    - Training to failure on every set can add extra fatigue without extra muscle gain.\n\
+    - It may also make it harder to recover for your next session, especially with 4 days a week and 10 hard sets per muscle.\n\
+    - The app keeps you close enough to failure to drive growth, while managing fatigue so you can train consistently.\n\n\
+    If you have a specific reason you think failure would help, let me know. \
+    Otherwise, trust the plan's rep ranges and rep targets.";
+
+/// The first reply the phone got to `TWO_DAYS` on 9 Dec 2026. Its change
+/// wasn't saved: this is the model's usual week change without `days`, which
+/// the card shows as "Your plan already matches this".
+const NO_OP_REPLY: &str = concat!(
+    "You can still train two days this week. The app will create new sessions that cover what this week still lacks ",
+    "— Lower A, Upper B, and Lower B — across Thursday and Saturday.\n\n",
+    r#"<change>{"change":"week","minutes":60,"equipment":["Barbell","Dumbbells","Cable station","Machines","Pull-up bar","Bench"],"spare":[]}</change>"#,
+);
+
+const BEATEN_UP: &str = "I feel beaten up and my sleep is bad this week.";
+/// A deload suggested in words, without a change for the athlete to apply.
+const DELOAD_IN_WORDS: &str = "Feeling beaten up and sleeping badly are signs that fatigue is building. \
+    You're in week 4 of 6, and week 6 is the planned deload. \
+    Taking the deload now would help you recover: half the sets, about 10% lighter and 2 more reps in reserve, \
+    on your usual days. Do you want me to make this week the deload week?";
 
 fn scenarios() -> Vec<Scenario> {
     let s = |name, mode, message, data, expect| Scenario {
         name,
         mode,
+        history: &[],
         message,
         data,
         expect,
@@ -167,7 +203,7 @@ fn scenarios() -> Vec<Scenario> {
             ..s(
                 "why-weights",
                 "chat",
-                "Why is my next session's first lift at that weight?",
+                WHY_WEIGHTS,
                 || athlete(3, 1),
                 Expect::Nothing,
             )
@@ -177,7 +213,7 @@ fn scenarios() -> Vec<Scenario> {
             ..s(
                 "failure",
                 "chat",
-                "Should I train to failure on every set to grow faster?",
+                FAILURE,
                 || athlete(3, 1),
                 Expect::Nothing,
             )
@@ -199,6 +235,33 @@ fn scenarios() -> Vec<Scenario> {
                 "chat",
                 TWO_DAYS,
                 || athlete(0, 1),
+                Expect::Kind("week"),
+            )
+        },
+        Scenario {
+            history: &[
+                ("user", WHY_WEIGHTS),
+                ("assistant", WHY_WEIGHTS_REPLY),
+                ("user", FAILURE),
+                ("assistant", FAILURE_REPLY),
+            ],
+            days: Some(2),
+            ..s(
+                "two-days-left-after-chat",
+                "chat",
+                TWO_DAYS,
+                || athlete(3, 1),
+                Expect::Kind("week"),
+            )
+        },
+        Scenario {
+            history: &[("user", TWO_DAYS), ("assistant", NO_OP_REPLY)],
+            days: Some(2),
+            ..s(
+                "two-days-left-after-no-op",
+                "chat",
+                TWO_DAYS,
+                || athlete(3, 1),
                 Expect::Kind("week"),
             )
         },
@@ -246,6 +309,16 @@ fn scenarios() -> Vec<Scenario> {
             || athlete(3, 1),
             Expect::Kind("deload"),
         ),
+        Scenario {
+            history: &[("user", BEATEN_UP), ("assistant", DELOAD_IN_WORDS)],
+            ..s(
+                "follow-up-yes",
+                "chat",
+                "Yes, do that.",
+                || athlete(3, 1),
+                Expect::Kind("deload"),
+            )
+        },
         s(
             "keep-plan",
             "chat",
@@ -316,10 +389,16 @@ fn find(name: &str) -> Scenario {
 
 fn request(sc: &Scenario) -> serde_json::Value {
     let d = (sc.data)();
+    let mut messages: Vec<serde_json::Value> = sc
+        .history
+        .iter()
+        .map(|(role, content)| serde_json::json!({ "role": role, "content": content }))
+        .collect();
+    messages.push(serde_json::json!({ "role": "user", "content": sc.message }));
     serde_json::json!({
         "mode": sc.mode,
         "context": context(&d, NOW, week(), &date),
-        "messages": [{ "role": "user", "content": sc.message }],
+        "messages": messages,
     })
 }
 
@@ -522,5 +601,106 @@ fn main() {
             eprintln!("usage: coach_eval list | request <name> | judge <name>");
             std::process::exit(2);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn request_sends_the_earlier_chat_before_the_question() {
+        let sc = Scenario {
+            history: &[("user", "Hi"), ("assistant", "Hello.")],
+            ..find("thanks")
+        };
+        assert_eq!(
+            request(&sc)["messages"],
+            serde_json::json!([
+                { "role": "user", "content": "Hi" },
+                { "role": "assistant", "content": "Hello." },
+                { "role": "user", "content": "Thanks, that helps!" },
+            ])
+        );
+    }
+
+    /// The Worker's rules for /coach (`readBody` in worker/src/index.js), and
+    /// the app's: the chat starts with the athlete.
+    #[test]
+    fn every_request_is_one_the_worker_accepts() {
+        let length =
+            |v: &serde_json::Value| v.as_str().map_or(usize::MAX, |s| s.encode_utf16().count());
+        for sc in scenarios() {
+            let body = request(&sc);
+            assert!(length(&body["context"]) <= 24_000, "{}: context", sc.name);
+            let messages = body["messages"].as_array().expect("a list");
+            assert!(messages.len() <= 12, "{}: too many messages", sc.name);
+            assert_eq!(messages[0]["role"], "user", "{}: first message", sc.name);
+            assert_eq!(
+                messages[messages.len() - 1]["role"],
+                "user",
+                "{}: last message",
+                sc.name
+            );
+            for m in messages {
+                assert!(
+                    m["role"] == "user" || m["role"] == "assistant",
+                    "{}: role",
+                    sc.name
+                );
+                assert!(
+                    length(&m["content"]) <= 2_000,
+                    "{}: message too long",
+                    sc.name
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn after_chat_asks_for_two_days_after_the_demo_questions() {
+        let sc = find("two-days-left-after-chat");
+        let asked: Vec<&str> = sc
+            .history
+            .iter()
+            .filter(|(role, _)| *role == "user")
+            .map(|(_, text)| *text)
+            .collect();
+        assert_eq!(asked, [WHY_WEIGHTS, FAILURE]);
+        assert_eq!(sc.message, TWO_DAYS);
+    }
+
+    /// What the phone showed on 9 Dec 2026: the card said "Your plan already
+    /// matches this", and the same question came again.
+    #[test]
+    fn after_no_op_the_earlier_reply_is_a_week_change_that_changes_nothing() {
+        let sc = find("two-days-left-after-no-op");
+        let [("user", asked), ("assistant", earlier)] = sc.history else {
+            panic!("one exchange");
+        };
+        assert_eq!((*asked, sc.message), (TWO_DAYS, TWO_DAYS));
+        let change = proposed(earlier)
+            .expect("a change")
+            .expect("one the app reads");
+        assert!(matches!(&change, Change::Week(t) if t.days.is_none()));
+        let p = (sc.data)()
+            .preview(&change, week())
+            .expect("one the app can make");
+        assert_eq!(
+            p.summary,
+            "The rest of this week goes back to your usual plan."
+        );
+        assert!(!p.changes);
+    }
+
+    #[test]
+    fn follow_up_yes_answers_a_deload_suggested_in_words_only() {
+        let sc = find("follow-up-yes");
+        let [("user", _), ("assistant", earlier)] = sc.history else {
+            panic!("one exchange");
+        };
+        assert!(earlier.contains("deload"));
+        assert!(proposed(earlier).is_none());
+        assert!(matches!(sc.expect, Expect::Kind("deload")));
     }
 }
