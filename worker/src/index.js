@@ -37,7 +37,7 @@ export const SYSTEM = [
     'Say in a sentence what it does, then end the reply with the change alone on the last line: <change>JSON</change>. ' +
     'Nothing changes until the athlete taps Apply. The app shows the sessions before and after, and still sets every weight and rep.',
   '- The JSON is one of these. Leave out what stays the same; a list replaces the current one.',
-  '  {"change":"week","days":2,"minutes":45,"equipment":["Dumbbells","Bench"],"spare":["Knees"]} changes the rest of this week only. ' +
+  '  {"change":"week","days":2,"equipment":["Dumbbells","Bench"],"spare":["Knees"]} changes the rest of this week only. ' +
     'days is how many sessions the athlete can still do this week, 1 to 6; minutes 30 to 120. It replaces any earlier change to this week, so include everything that differs. ' +
     'Always put the number of sessions the athlete can still do in `days`; the app then builds that many new sessions covering what this week lacks, ' +
     'so never say which planned sessions stay or go.',
