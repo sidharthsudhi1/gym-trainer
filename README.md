@@ -28,6 +28,8 @@ The screenshots show a sample lifter in week 4 of a 6-week block, building muscl
   </tr>
 </table>
 
+The demo video area is blank in these screenshots. In the app it plays a short YouTube clip.
+
 The AI coach (optional, see below):
 
 <table>
@@ -37,8 +39,6 @@ The AI coach (optional, see below):
     <td align="center" width="33%"><img src=".github/screenshots/coach-swap-after.png" alt="The same proposal showing the plan after the change, with leg press in Lower A"><br><b>Sore knee: after</b><br>The plan with the swap. Nothing changes until you tap Apply.</td>
   </tr>
 </table>
-
-The demo video area is blank in these screenshots. In the app it plays a short YouTube clip.
 
 ## Use it
 
