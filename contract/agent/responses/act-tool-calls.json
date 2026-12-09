@@ -1,0 +1,18 @@
+{
+  "content": "",
+  "tool_calls": [
+    {
+      "id": "call_1",
+      "type": "function",
+      "function": {
+        "name": "propose_change",
+        "arguments": "{\"change\":\"week\",\"days\":2}"
+      }
+    }
+  ],
+  "usage": {
+    "prompt_tokens": 2140,
+    "completion_tokens": 31,
+    "total_tokens": 2171
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "id": "chatcmpl-contract",
+  "object": "chat.completion",
+  "created": 1765267200,
+  "model": "deepseek-ai/DeepSeek-V4-Flash",
+  "choices": [
+    {
+      "index": 0,
+      "message": {
+        "role": "assistant",
+        "content": "You can fit this week's work into two sessions. The change below turns the three sessions you have left into two that cover what the week still lacks. Have a look at Before and After, and tap Apply if it suits you."
+      },
+      "finish_reason": "stop"
+    }
+  ],
+  "usage": {
+    "prompt_tokens": 2140,
+    "completion_tokens": 31,
+    "total_tokens": 2171
+  }
+}

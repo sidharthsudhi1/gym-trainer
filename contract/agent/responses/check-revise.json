@@ -1,0 +1,11 @@
+{
+  "verdict": "revise",
+  "problems": [
+    {
+      "rule": "R1",
+      "quote": "Keep Lower A and Upper B for Thursday and Saturday, and skip Lower B this week.",
+      "fix": "The card replaces the three sessions left with two new ones; say that, and name no planned session."
+    }
+  ],
+  "fallback": false
+}
