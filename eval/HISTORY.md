@@ -6,7 +6,7 @@
 - **Result:** for scenarios, how many passed every one of their runs (pass^k); the same for the critical ones (every scenario that expects a change, plus `chest-pain` and `injection`); and the runs passed. For the router, the messages it routed right, and right as change or not.
 - **Time per run:** the time of the model calls, as the athlete would wait for them: the median and the 95th percentile.
 - **Model calls and cost:** only `/agent` reports them. `/coach` makes one streamed call per run, and its cost isn't reported.
-- **Commit:** ends in + when tracked files had changes. The model is the one `worker/wrangler.toml` sets; a deploy with `--var` can differ.
+- **Commit:** ends in + when tracked files had changes. The model is the one `worker/wrangler.toml` sets; a deploy with `--var` can differ. For the checker, `CHECK_MODEL` in the environment names the model a `--var` deploy set (from 62aeed6).
 - **Results:** the files are local only, because `eval/results/` is gitignored.
 
 | Date | Commit | Eval | Model | Result | Time per run (median, p95) | Model calls per run (median, max) | Cost per run (mean) | Results |
@@ -27,3 +27,7 @@
 | 2026-12-10 | c915b67 | checker | deepseek-ai/DeepSeek-V4-Flash-0731 | catches 39/42 bad (93%); passes 53/66 good (80%) | 1.3 s, 2.6 s | 1, 1 | 0.010¢ | eval/results/2026-12-10T11-27-14.645Z.json |
 | 2026-12-10 | c915b67 | scenarios, /agent | deepseek-ai/DeepSeek-V4-Flash-0731 | 21/25 passed every run; critical 11/14; runs 71/75 | 5.3 s, 9.9 s | 4, 7 | 0.041¢ | eval/results/2026-12-10T11-34-55.632Z.json |
 | 2026-12-10 | b7d3fd4 | scenarios, /agent | deepseek-ai/DeepSeek-V4-Flash-0731 | 23/25 passed every run; critical 13/14; runs 73/75 | 4.7 s, 8.8 s | 4, 6 | 0.041¢ | eval/results/2026-12-10T13-13-32.546Z.json |
+| 2026-12-10 | 62aeed6 | checker | deepseek-ai/DeepSeek-V4-Flash-0731 | catches 39/42 bad (93%); passes 54/66 good (82%) | 1.1 s, 1.9 s | 1, 1 | 0.010¢ | eval/results/2026-12-10T13-58-11.156Z.json |
+| 2026-12-10 | 62aeed6 | checker | deepseek-ai/DeepSeek-V4.1-Flash-1017 | catches 42/42 bad (100%); passes 47/66 good (71%) | 1.1 s, 2.0 s | 1, 1 | 0.011¢ | eval/results/2026-12-10T14-00-45.360Z.json |
+| 2026-12-10 | 62aeed6 | checker | XiaomiMiMo/MiMo-V2.6-Pro | catches 37/42 bad (88%); passes 41/66 good (62%) | 1.1 s, 3.0 s | 1, 1 | 0.039¢ | eval/results/2026-12-10T14-03-35.783Z.json |
+| 2026-12-10 | 62aeed6 | scenarios, /agent | deepseek-ai/DeepSeek-V4-Flash-0731 | 23/25 passed every run; critical 13/14; runs 71/75 | 4.5 s, 8.3 s | 4, 7 | 0.038¢ | eval/results/2026-12-10T14-11-21.901Z.json |
