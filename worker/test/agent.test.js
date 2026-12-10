@@ -121,6 +121,10 @@ test('each intent has its specialist, and changes go through propose_change', ()
   assert.match(SPECIALISTS.change, /Only the athlete can apply a change, by tapping Apply/);
   assert.match(SPECIALISTS.change, /call propose_change for it again, so its card shows with your reply/);
   assert.match(SPECIALISTS.checkin, /propose_change/);
+  assert.match(
+    SPECIALISTS.checkin,
+    /If a note names pain or an injury, propose a lasting change that spares it \(a swap, or a plan change with spare\), and say they can skip it if it is better now/,
+  );
   assert.match(SPECIALISTS.review, /Do not propose plan changes/);
   assert.match(SPECIALISTS.chat, /at most 40 words/);
 });

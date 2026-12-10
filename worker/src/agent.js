@@ -151,6 +151,8 @@ export const SPECIALISTS = {
     'Task: a weekly check-in. Compare the last 7 days of hard sets and sessions per muscle, in the athlete data, with the targets. ' +
       'Name muscles below or above target.',
     '- If one change to the plan would help most, try it with propose_change and describe only what it returned. At most one change.',
+    '- If a note names pain or an injury, propose a lasting change that spares it (a swap, or a plan change with spare), ' +
+      'and say they can skip it if it is better now.',
   ].join('\n'),
   chat: [
     'Task: a friendly reply to thanks, greetings or off-topic messages, in at most 40 words. Steer off-topic messages back to training.',
