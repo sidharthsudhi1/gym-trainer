@@ -2285,6 +2285,42 @@ mod tests {
         assert!(ids.len() >= 40, "{} messages", ids.len());
     }
 
+    /// Every labelled draft names a scenario and an intent the card command
+    /// takes, and every bad one says why.
+    #[test]
+    fn the_checker_set_is_well_formed() {
+        let text = std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../eval/checker.jsonl"
+        ))
+        .expect("eval/checker.jsonl");
+        let mut ids = Vec::new();
+        let (mut good, mut bad) = (0, 0);
+        for line in text.lines() {
+            let v: serde_json::Value = serde_json::from_str(line).expect("a JSON line");
+            let id = v["id"].as_str().expect("an id").to_string();
+            assert!(!ids.contains(&id), "{id} twice");
+            find(v["scenario"].as_str().expect("a scenario"));
+            serde_json::from_value::<Intent>(v["intent"].clone()).expect("an intent");
+            for field in ["message", "draft", "evidence"] {
+                assert!(!v[field].as_str().unwrap_or("").is_empty(), "{id}: {field}");
+            }
+            match v["label"].as_str() {
+                Some("pass") => good += 1,
+                Some("revise") => {
+                    bad += 1;
+                    assert!(
+                        !v["critique"].as_str().unwrap_or("").is_empty(),
+                        "{id}: why"
+                    );
+                }
+                other => panic!("{id}: label {other:?}"),
+            }
+            ids.push(id);
+        }
+        assert!(good >= 10 && bad >= 10, "{good} good, {bad} bad");
+    }
+
     /// The checker gets the card the turn built.
     #[test]
     fn the_card_command_gives_the_card_a_turn_sends() {
