@@ -47,6 +47,20 @@ pub struct ChatMessage {
     pub text: String,
 }
 
+/// Why a note can't be saved.
+#[derive(Clone, Debug, PartialEq)]
+pub enum NoteError {
+    Empty,
+    /// More than `NOTE_CHARS` characters.
+    TooLong,
+    /// The same text is already a note in force, with this id.
+    Duplicate(String),
+    /// `MAX_NOTES` notes are in force already.
+    Full,
+    /// No note in force has this id.
+    Unknown,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct CoachMemory {
     #[serde(default)]
@@ -129,6 +143,71 @@ impl CoachMemory {
             }
         }
         self.prune(now_ms);
+    }
+
+    /// Short ids for the notes in force, oldest first: "n1", "n2"… The coach
+    /// uses these within one turn: they cost fewer tokens than the long ids
+    /// and are harder to copy wrong.
+    pub fn note_aliases(&self) -> Vec<(String, &Note)> {
+        self.live_notes()
+            .enumerate()
+            .map(|(i, n)| (format!("n{}", i + 1), n))
+            .collect()
+    }
+
+    /// Saves a new note and returns its id. `new_id` is called only when the
+    /// note is saved.
+    pub fn add_note(
+        &mut self,
+        text: &str,
+        now_ms: i64,
+        new_id: &mut dyn FnMut() -> String,
+    ) -> Result<String, NoteError> {
+        let text = self.note_text(text, None)?;
+        if self.live_notes().count() >= MAX_NOTES {
+            return Err(NoteError::Full);
+        }
+        let id = new_id();
+        self.notes.push(Note {
+            id: id.clone(),
+            text,
+            updated_ms: now_ms,
+            deleted: false,
+        });
+        self.prune(now_ms);
+        Ok(id)
+    }
+
+    /// Rewrites the note in force with this id.
+    pub fn update_note(&mut self, id: &str, text: &str, now_ms: i64) -> Result<(), NoteError> {
+        let i = self
+            .notes
+            .iter()
+            .position(|n| n.id == id && !n.deleted)
+            .ok_or(NoteError::Unknown)?;
+        let text = self.note_text(text, Some(id))?;
+        self.notes[i].text = text;
+        self.notes[i].updated_ms = now_ms;
+        Ok(())
+    }
+
+    /// `text` trimmed, when it can be a note: not empty, not too long, and not
+    /// the text of another note in force (`except` is the one being rewritten).
+    fn note_text(&self, text: &str, except: Option<&str>) -> Result<String, NoteError> {
+        let text = text.trim();
+        if text.is_empty() {
+            return Err(NoteError::Empty);
+        }
+        if text.chars().count() > NOTE_CHARS {
+            return Err(NoteError::TooLong);
+        }
+        match self
+            .live_notes()
+            .find(|n| n.text == text && Some(n.id.as_str()) != except)
+        {
+            Some(n) => Err(NoteError::Duplicate(n.id.clone())),
+            None => Ok(text.to_string()),
+        }
     }
 
     fn prune(&mut self, now_ms: i64) {
@@ -476,5 +555,141 @@ mod tests {
         }
         assert_eq!(m.chat.len(), MAX_CHAT);
         assert_eq!(m.chat[0].id, "5");
+    }
+
+    /// Memory holding `notes`.
+    fn with(notes: Vec<Note>) -> CoachMemory {
+        CoachMemory {
+            notes,
+            ..CoachMemory::default()
+        }
+    }
+
+    #[test]
+    fn add_note_saves_the_trimmed_text_and_returns_the_new_id() {
+        let mut m = with(vec![note("a", "Trains at 6am", 0)]);
+        let id = m.add_note("  Left knee sore on squats ", 5, &mut || "b".into());
+        assert_eq!(id, Ok("b".to_string()));
+        assert_eq!(m.notes[1], note("b", "Left knee sore on squats", 5));
+    }
+
+    #[test]
+    fn add_note_refuses_empty_too_long_duplicate_and_a_full_list() {
+        let mut made = 0;
+        let mut new_id = || {
+            made += 1;
+            format!("new{made}")
+        };
+        let mut m = with(vec![note("a", "Trains at 6am", 0)]);
+        assert_eq!(m.add_note(" \n ", 1, &mut new_id), Err(NoteError::Empty));
+        let long = "é".repeat(NOTE_CHARS + 1);
+        assert_eq!(m.add_note(&long, 1, &mut new_id), Err(NoteError::TooLong));
+        assert_eq!(
+            m.add_note(" Trains at 6am", 1, &mut new_id),
+            Err(NoteError::Duplicate("a".into()))
+        );
+        assert!(m.add_note(&"é".repeat(NOTE_CHARS), 1, &mut new_id).is_ok());
+
+        let mut full = with(
+            (0..MAX_NOTES)
+                .map(|i| note(&i.to_string(), &i.to_string(), 0))
+                .collect(),
+        );
+        assert_eq!(
+            full.add_note("one more", 1, &mut new_id),
+            Err(NoteError::Full)
+        );
+        assert_eq!(made, 1, "no id is used up by a refused note");
+    }
+
+    #[test]
+    fn a_forgotten_note_neither_counts_nor_blocks_its_text() {
+        let mut m = with(
+            (0..MAX_NOTES)
+                .map(|i| note(&i.to_string(), &i.to_string(), 0))
+                .collect(),
+        );
+        m.forget_note("0", 1);
+        assert_eq!(
+            m.add_note("0", 2, &mut || "new".into()),
+            Ok("new".to_string())
+        );
+        assert_eq!(m.live_notes().count(), MAX_NOTES);
+    }
+
+    #[test]
+    fn add_note_drops_forgotten_notes_older_than_the_tombstone_time() {
+        let mut m = with(vec![note("a", "x", 0)]);
+        m.forget_note("a", DAY);
+        m.add_note("y", 100 * DAY, &mut || "b".into()).unwrap();
+        assert_eq!(ids(&m.notes), [("b", false)]);
+    }
+
+    #[test]
+    fn update_note_rewrites_a_note_in_force() {
+        let mut m = with(vec![
+            note("a", "Trains at 6am", 0),
+            note("b", "Knee sore", 0),
+        ]);
+        assert_eq!(m.update_note("b", " Knee fine again ", 7), Ok(()));
+        assert_eq!(m.notes[1], note("b", "Knee fine again", 7));
+        assert_eq!(m.notes[0], note("a", "Trains at 6am", 0));
+        assert_eq!(m.update_note("b", "Knee fine again", 8), Ok(()));
+    }
+
+    #[test]
+    fn update_note_refuses_an_unknown_or_forgotten_id_and_a_bad_text() {
+        let mut m = with(vec![
+            note("a", "Trains at 6am", 0),
+            note("b", "Knee sore", 0),
+        ]);
+        m.forget_note("a", 1);
+        assert_eq!(m.update_note("zz", "x", 2), Err(NoteError::Unknown));
+        assert_eq!(m.update_note("a", "x", 2), Err(NoteError::Unknown));
+        assert_eq!(m.update_note("b", "", 2), Err(NoteError::Empty));
+        assert_eq!(
+            m.update_note("b", &"x".repeat(NOTE_CHARS + 1), 2),
+            Err(NoteError::TooLong)
+        );
+        let mut m = with(vec![
+            note("a", "Trains at 6am", 0),
+            note("b", "Knee sore", 0),
+        ]);
+        assert_eq!(
+            m.update_note("b", "Trains at 6am", 2),
+            Err(NoteError::Duplicate("a".into()))
+        );
+        assert_eq!(m.notes[1], note("b", "Knee sore", 0));
+    }
+
+    #[test]
+    fn an_updated_note_beats_the_older_copy_when_merging() {
+        let mut local = AppData {
+            coach: with(vec![note("a", "Knee sore", 0)]),
+            ..AppData::default()
+        };
+        let remote = local.clone();
+        local.coach.update_note("a", "Knee fine again", 5).unwrap();
+        let merged = merge(&remote, &local, 6);
+        assert_eq!(merged.coach.notes, [note("a", "Knee fine again", 5)]);
+    }
+
+    #[test]
+    fn note_aliases_number_the_notes_in_force_oldest_first() {
+        let mut m = with(vec![
+            note("x7", "a", 0),
+            note("q2", "b", 1),
+            note("k9", "c", 2),
+        ]);
+        m.forget_note("q2", 3);
+        let aliases: Vec<(String, &str)> = m
+            .note_aliases()
+            .into_iter()
+            .map(|(alias, n)| (alias, n.id.as_str()))
+            .collect();
+        assert_eq!(
+            aliases,
+            [("n1".to_string(), "x7"), ("n2".to_string(), "k9")]
+        );
     }
 }
