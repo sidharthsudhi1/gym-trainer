@@ -827,6 +827,19 @@ const TO_REVIEWER: [&str; 6] = [
     "let me correct",
 ];
 
+/// Whether `lower` opens by answering the critique: "You're right, …", but
+/// not "You're right on target".
+fn answers_reviewer(lower: &str) -> bool {
+    const AFTER_RIGHT: [&str; 10] = [",", ".", "!", ";", ":", "—", " —", " -", " that", " about"];
+    TO_REVIEWER.iter().any(|p| {
+        lower.strip_prefix(p).is_some_and(|rest| {
+            !p.ends_with("right")
+                || rest.is_empty()
+                || AFTER_RIGHT.iter().any(|a| rest.starts_with(a))
+        })
+    })
+}
+
 /// Whether the reply speaks only to the athlete: it names no tool, and after
 /// a revision it doesn't answer the critique as if the athlete had sent it.
 fn to_the_athlete(reply: &str, trace: &[Event]) -> Check {
@@ -838,7 +851,7 @@ fn to_the_athlete(reply: &str, trace: &[Event]) -> Check {
     let revised = trace
         .iter()
         .any(|e| !e.ok && (e.phase == "lint" || e.phase == "check"));
-    if revised && TO_REVIEWER.iter().any(|p| lower.starts_with(p)) {
+    if revised && answers_reviewer(&lower) {
         let opening = reply.trim_start();
         let end = opening
             .find(['.', '!', '?', '\n'])
@@ -1925,6 +1938,19 @@ mod tests {
                 false,
                 "answers the reviewer: \"You’re right, I misread the data.\"".into()
             )
+        );
+        // "You're right on target" speaks to the athlete, even after a revision.
+        let on_target = outcome(serde_json::json!({
+            "reply": "You're right on target across the board this week.",
+            "trace": [{ "phase": "check", "tool": null, "ok": false, "detail": "revise: R1" }],
+        }));
+        assert!(
+            agent_check(
+                "keep-plan",
+                &on_target,
+                "no tool names or answers to the reviewer"
+            )
+            .0
         );
         let unrevised = outcome(serde_json::json!({ "reply": reply }));
         assert!(
