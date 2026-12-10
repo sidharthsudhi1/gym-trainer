@@ -22,22 +22,7 @@ const CODE_KEY: &str = "gym-trainer-coach-code";
 const HISTORY: usize = 11;
 const MESSAGE_CHARS: usize = 2_000;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Mode {
-    Chat,
-    Review,
-    Checkin,
-}
-
-impl Mode {
-    fn as_str(self) -> &'static str {
-        match self {
-            Mode::Chat => "chat",
-            Mode::Review => "review",
-            Mode::Checkin => "checkin",
-        }
-    }
-}
+pub use engine::agent::Mode;
 
 /// Shared coach state, so a reply keeps streaming while you switch tabs.
 #[derive(Clone, Copy)]

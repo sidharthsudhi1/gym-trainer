@@ -197,6 +197,20 @@ pub enum Rule {
     Safety,
 }
 
+impl Rule {
+    /// "L1" to "L6", as the plan and the trace name them.
+    pub fn code(self) -> &'static str {
+        match self {
+            Rule::Length => "L1",
+            Rule::Markup => "L2",
+            Rule::Sessions => "L3",
+            Rule::Numbers => "L4",
+            Rule::Claims => "L5",
+            Rule::Safety => "L6",
+        }
+    }
+}
+
 /// A failed check, written for the model's one revision.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Problem {
