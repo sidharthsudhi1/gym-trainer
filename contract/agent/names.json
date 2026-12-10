@@ -1,0 +1,40 @@
+{
+  "equipment": [
+    "Barbell",
+    "Dumbbells",
+    "Cable station",
+    "Machines",
+    "Pull-up bar",
+    "Bench"
+  ],
+  "goals": [
+    "muscle",
+    "strength"
+  ],
+  "joints": [
+    "Shoulders",
+    "Elbows",
+    "Wrists",
+    "Lower back",
+    "Knees"
+  ],
+  "kinds": [
+    "week",
+    "plan",
+    "swap",
+    "deload",
+    "new block"
+  ],
+  "muscles": [
+    "Chest",
+    "Back",
+    "Shoulders",
+    "Biceps",
+    "Triceps",
+    "Quads",
+    "Hamstrings",
+    "Glutes",
+    "Calves",
+    "Abs"
+  ]
+}

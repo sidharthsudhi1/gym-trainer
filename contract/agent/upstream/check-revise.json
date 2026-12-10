@@ -1,0 +1,21 @@
+{
+  "id": "chatcmpl-contract",
+  "object": "chat.completion",
+  "created": 1765267200,
+  "model": "deepseek-ai/DeepSeek-V4-Flash",
+  "choices": [
+    {
+      "index": 0,
+      "message": {
+        "role": "assistant",
+        "content": "{\"verdict\":\"revise\",\"problems\":[{\"rule\":\"R1\",\"quote\":\"Keep Lower A and Upper B for Thursday and Saturday, and skip Lower B this week.\",\"fix\":\"The card replaces the three sessions left with two new ones; say that, and name no planned session.\"}]}"
+      },
+      "finish_reason": "stop"
+    }
+  ],
+  "usage": {
+    "prompt_tokens": 2140,
+    "completion_tokens": 31,
+    "total_tokens": 2171
+  }
+}

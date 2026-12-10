@@ -41,6 +41,11 @@ jobs:
       - name: Test the training rules
         run: cargo test -p engine --release
 
+      # The Worker's tests use only Node's own test runner, so nothing to install.
+      - name: Test the coach Worker
+        working-directory: worker
+        run: npm test
+
       # A project site lives under /<repo>/, so links and the service worker scope need that prefix.
       # COACH_URL is a repository variable holding the coach Worker's address.
       # Left unset, the app builds with the coach switched off.
