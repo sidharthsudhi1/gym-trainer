@@ -13,7 +13,8 @@
 // eval/router.jsonl to the agent's router and scores its answers; --checker
 // does the same for the labelled drafts in eval/checker.jsonl and the
 // agent's checker. --rejudge <results file> checks
-// saved replies again after the checks change, without calling the model. The scenarios and the checks
+// saved replies again after the checks change, without calling the model, and
+// saves and logs them like a run. The scenarios and the checks
 // live in engine/examples/coach_eval.rs; this script only sends and collects.
 // Results are written to eval/results/<time>.json, and each run adds a row to
 // eval/HISTORY.md.
@@ -192,24 +193,24 @@ function show(result, label) {
   for (const c of result.checks.filter((c) => !c.ok)) console.log(`        - ${c.name} (${c.detail})`);
 }
 
-if (rejudge) {
-  const saved = JSON.parse(readFileSync(arg('--rejudge'), 'utf8'));
-  const judged = [];
-  for (const old of saved) {
-    let r;
-    if (old.outcome) r = { ...JSON.parse(run(['agent', 'judge', old.scenario], JSON.stringify(old.outcome))), requests: old.requests };
-    else if (old.raw !== undefined) r = JSON.parse(run(['judge', old.scenario], old.raw));
-    else continue;
-    if (old.seconds !== undefined) r.seconds = old.seconds;
-    judged.push(r);
-    show(r, r.scenario);
-  }
-  console.log(`\n${run(['summary'], JSON.stringify(judged)).trimEnd()}`);
-  process.exit(0);
+const saved = rejudge ? JSON.parse(readFileSync(arg('--rejudge'), 'utf8')) : [];
+// Whether the results are agent turns, run now or rejudged.
+const TURNS = AGENT || saved.some((old) => old.outcome);
+const judged = [];
+for (const old of saved) {
+  let r;
+  if (old.outcome) {
+    const again = JSON.parse(run(['agent', 'judge', old.scenario], JSON.stringify(old.outcome)));
+    r = { ...again, outcome: old.outcome, requests: old.requests };
+  } else if (old.raw !== undefined) r = { ...JSON.parse(run(['judge', old.scenario], old.raw)), raw: old.raw };
+  else continue;
+  if (old.seconds !== undefined) r.seconds = old.seconds;
+  judged.push(r);
+  show(r, r.scenario);
 }
 
-const results = ROUTER ? await route() : CHECKER ? await check() : [];
-for (const name of ROUTER || CHECKER ? [] : names) {
+const results = rejudge ? judged : ROUTER ? await route() : CHECKER ? await check() : [];
+for (const name of ROUTER || CHECKER || rejudge ? [] : names) {
   for (let i = 0; i < repeat; i++) {
     let result;
     try {
@@ -247,8 +248,8 @@ try {
 }
 const toml = readFileSync(join(ROOT, 'worker', 'wrangler.toml'), 'utf8');
 const setting = (key) => toml.match(new RegExp(`^${key} = "([^"]+)"`, 'm'))?.[1];
-const model = ((AGENT || ROUTER || CHECKER) && setting('AGENT_MODEL')) || setting('MODEL') || '?';
-const evaluated = kind === 'summary' ? `scenarios, ${AGENT ? '/agent' : '/coach'}` : kind;
+const model = ((TURNS || ROUTER || CHECKER) && setting('AGENT_MODEL')) || setting('MODEL') || '?';
+const evaluated = kind === 'summary' ? `scenarios, ${TURNS ? '/agent' : '/coach'}${rejudge ? ', rejudged' : ''}` : kind;
 const row = run(
   ['history', new Date().toISOString().slice(0, 10), commit, evaluated, model, relative(ROOT, file)],
   JSON.stringify(results),

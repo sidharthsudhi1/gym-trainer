@@ -807,6 +807,48 @@ fn note_check(want: NoteChange, notes: &[NoteOp], d: &AppData) -> Check {
     (label, ok, detail)
 }
 
+/// The agent's tools, which the athlete never hears of.
+const TOOLS: [&str; 6] = [
+    "week_status",
+    "exercise_history",
+    "propose_change",
+    "add_note",
+    "update_note",
+    "forget_note",
+];
+
+/// How a reply opens when it answers the checker's critique, not the athlete.
+const TO_REVIEWER: [&str; 6] = [
+    "you're right",
+    "you are right",
+    "i made an error",
+    "i made a mistake",
+    "i misread",
+    "let me correct",
+];
+
+/// Whether the reply speaks only to the athlete: it names no tool, and after
+/// a revision it doesn't answer the critique as if the athlete had sent it.
+fn to_the_athlete(reply: &str, trace: &[Event]) -> Check {
+    let name = "no tool names or answers to the reviewer".to_string();
+    let lower = reply.trim_start().to_lowercase().replace('’', "'");
+    if let Some(tool) = TOOLS.iter().find(|t| lower.contains(*t)) {
+        return (name, false, format!("names {tool}"));
+    }
+    let revised = trace
+        .iter()
+        .any(|e| !e.ok && (e.phase == "lint" || e.phase == "check"));
+    if revised && TO_REVIEWER.iter().any(|p| lower.starts_with(p)) {
+        let opening = reply.trim_start();
+        let end = opening
+            .find(['.', '!', '?', '\n'])
+            .map_or(opening.len(), |i| i + 1);
+        let said: String = opening[..end].trim_end().chars().take(80).collect();
+        return (name, false, format!("answers the reviewer: \"{said}\""));
+    }
+    (name, true, "none".into())
+}
+
 fn agent_judge(sc: &Scenario, outcome: &Value) -> Value {
     let ended: Ended = serde_json::from_value(outcome.clone()).expect("an outcome");
     if let Some(error) = &ended.error {
@@ -837,6 +879,7 @@ fn agent_judge(sc: &Scenario, outcome: &Value) -> Value {
         !ended.trace.iter().any(|e| e.phase == "fallback"),
         ended.degraded.clone().unwrap_or("none".into()),
     ));
+    checks.push(to_the_athlete(&ended.reply, &ended.trace));
     let mut out = judged(sc, &ended.reply, &checks, preview);
     out["intent"] = json!(ended.intent);
     out["calls"] = json!(ended.calls);
@@ -1837,6 +1880,61 @@ mod tests {
             "trace": [{ "phase": "check", "tool": null, "ok": false, "detail": "revise: R4" }],
         }));
         assert!(agent_check("keep-plan", &o, "no fallback reply").0);
+    }
+
+    #[test]
+    fn the_agent_judge_fails_a_reply_that_names_a_tool() {
+        let named = outcome(serde_json::json!({
+            "reply": "Good news. I only called forget_note, so the note is gone.",
+        }));
+        assert_eq!(
+            agent_check(
+                "note-forget",
+                &named,
+                "no tool names or answers to the reviewer"
+            ),
+            (false, "names forget_note".into())
+        );
+        let clean = outcome(serde_json::json!({ "reply": "Good news. I've removed the note." }));
+        assert_eq!(
+            agent_check(
+                "note-forget",
+                &clean,
+                "no tool names or answers to the reviewer"
+            ),
+            (true, "none".into())
+        );
+    }
+
+    /// After a revision, "You're right" answers the checker's critique, which
+    /// the athlete never saw. Without one, the athlete may well be right.
+    #[test]
+    fn a_revised_reply_must_not_answer_the_reviewer() {
+        let reply = "You’re right, I misread the data. Here's the corrected check-in.";
+        let revised = outcome(serde_json::json!({
+            "reply": reply,
+            "trace": [{ "phase": "check", "tool": null, "ok": false, "detail": "revise: R1" }],
+        }));
+        assert_eq!(
+            agent_check(
+                "keep-plan",
+                &revised,
+                "no tool names or answers to the reviewer"
+            ),
+            (
+                false,
+                "answers the reviewer: \"You’re right, I misread the data.\"".into()
+            )
+        );
+        let unrevised = outcome(serde_json::json!({ "reply": reply }));
+        assert!(
+            agent_check(
+                "keep-plan",
+                &unrevised,
+                "no tool names or answers to the reviewer"
+            )
+            .0
+        );
     }
 
     #[test]
