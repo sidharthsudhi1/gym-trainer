@@ -295,6 +295,16 @@ test('AGENT_MODEL picks the model, and MODEL is the fallback', () => {
   }
 });
 
+test('CHECK_MODEL picks the model for check alone, and check never asks for reasoning', () => {
+  const env = { MODEL, AGENT_MODEL: 'deepseek-ai/DeepSeek-V4-Flash-0731', CHECK_MODEL: 'deepseek-ai/DeepSeek-V4.1-Flash-1017' };
+  assert.equal(buildUpstream(check, env).model, env.CHECK_MODEL);
+  assert.equal(buildUpstream(check, { ...env, CHECK_MODEL: '' }).model, env.AGENT_MODEL);
+  for (const body of [route, first]) assert.equal(buildUpstream(body, env).model, env.AGENT_MODEL);
+  // A reasoning trace would slow every turn and could cut the verdict off at max_tokens.
+  for (const e of [env, { MODEL }]) assert.equal(buildUpstream(check, e).reasoning_effort, 'none');
+  for (const body of [route, first]) assert.equal(buildUpstream(body, env).reasoning_effort, undefined);
+});
+
 const answer = (message, usage) => ({ choices: [{ index: 0, message: { role: 'assistant', ...message } }], usage });
 const said = (content) => answer({ content }, { total_tokens: 5 });
 

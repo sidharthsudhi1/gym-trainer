@@ -254,7 +254,11 @@ try {
 }
 const toml = readFileSync(join(ROOT, 'worker', 'wrangler.toml'), 'utf8');
 const setting = (key) => toml.match(new RegExp(`^${key} = "([^"]+)"`, 'm'))?.[1];
-const model = ((TURNS || ROUTER || CHECKER) && setting('AGENT_MODEL')) || setting('MODEL') || '?';
+const agentModel = ((TURNS || ROUTER || CHECKER) && setting('AGENT_MODEL')) || setting('MODEL') || '?';
+// The checker's model: CHECK_MODEL from the environment, when the run's deploy
+// set it with --var, or from wrangler.toml.
+const checkModel = process.env.CHECK_MODEL || setting('CHECK_MODEL');
+const model = CHECKER ? checkModel || agentModel : TURNS && checkModel ? `${agentModel}, check: ${checkModel}` : agentModel;
 const evaluated = kind === 'summary' ? `scenarios, ${TURNS ? '/agent' : '/coach'}${rejudge ? ', rejudged' : ''}` : kind;
 const row = run(
   ['history', new Date().toISOString().slice(0, 10), commit, evaluated, model, relative(ROOT, file)],

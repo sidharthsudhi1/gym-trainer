@@ -328,6 +328,11 @@ export function buildUpstream(body, env) {
     const asked = body.messages.at(-1).content;
     return {
       ...base,
+      // The checker may have a model of its own. It answers without a
+      // reasoning trace, which would slow every turn and could cut the
+      // verdict off at max_tokens.
+      model: env.CHECK_MODEL || base.model,
+      reasoning_effort: 'none',
       temperature: 0,
       max_tokens: 500,
       response_format: CHECK_FORMAT,
