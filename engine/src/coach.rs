@@ -4,7 +4,7 @@
 
 use crate::block::DELOAD_ADVICE;
 use crate::body::{Measure, series};
-use crate::catalog::{Muscle, alternatives, exercise};
+use crate::catalog::{Muscle, exercise};
 use crate::data::{AppData, Week};
 use crate::log::{
     Feel, SetKind, SetLog, WorkoutLog, exercise_history, fmt_kg, logged_exercise_ids,
@@ -122,11 +122,7 @@ fn swap_options(out: &mut String, d: &AppData) {
             continue;
         }
         seen.push(id);
-        let options: Vec<&str> = alternatives(id, &d.settings.equipment)
-            .into_iter()
-            .filter(|e| d.settings.allows(e))
-            .map(|e| e.name)
-            .collect();
+        let options: Vec<&str> = d.swap_options(id).into_iter().map(|e| e.name).collect();
         if !options.is_empty() {
             lines.push(format!("- {}: {}", name(id), options.join(", ")));
         }
@@ -243,9 +239,15 @@ pub(crate) fn header(
         let spare: Vec<&str> = s.spare.iter().map(|j| j.name()).collect();
         let _ = writeln!(out, "Joints to spare: {}.", names(&spare));
     }
-    if let Some(b) = d.block(week.number) {
-        let _ = writeln!(
-            out,
+    if let Some(line) = block_line(d, week) {
+        let _ = writeln!(out, "{line}");
+    }
+}
+
+/// "Training block: week 4 of 6; week 6 is the deload.", when there's a block.
+pub(crate) fn block_line(d: &AppData, week: Week) -> Option<String> {
+    d.block(week.number).map(|b| {
+        format!(
             "Training block: week {} of {}{}",
             b.week,
             b.weeks,
@@ -254,8 +256,8 @@ pub(crate) fn header(
             } else {
                 format!("; week {} is the deload.", b.weeks)
             }
-        );
-    }
+        )
+    })
 }
 
 /// The workouts of the last 7 days, and per muscle the hard sets against

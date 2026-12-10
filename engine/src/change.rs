@@ -314,7 +314,7 @@ fn named<T: Copy>(
     Ok(Some(out))
 }
 
-fn find_exercise(name: &str) -> Result<&'static Exercise, String> {
+pub(crate) fn find_exercise(name: &str) -> Result<&'static Exercise, String> {
     exercise(name)
         .or_else(|| {
             crate::catalog::CATALOG
@@ -578,6 +578,15 @@ impl AppData {
         }
     }
 
+    /// Exercises that can stand in for `from`: the same movement, suiting
+    /// the equipment and the joints to spare.
+    pub(crate) fn swap_options(&self, from: &str) -> Vec<&'static Exercise> {
+        alternatives(from, &self.settings.equipment)
+            .into_iter()
+            .filter(|e| self.settings.allows(e))
+            .collect()
+    }
+
     fn swap_target(
         &self,
         from: &'static str,
@@ -593,11 +602,7 @@ impl AppData {
         if !in_plan {
             return Err(format!("{} isn't in your plan", name(from)));
         }
-        let fits: Vec<&'static str> = alternatives(from, &self.settings.equipment)
-            .into_iter()
-            .filter(|e| self.settings.allows(e))
-            .map(|e| e.id)
-            .collect();
+        let fits: Vec<&'static str> = self.swap_options(from).into_iter().map(|e| e.id).collect();
         match to {
             Some(to) if fits.contains(&to) => Ok(to),
             Some(to) => Err(format!(
