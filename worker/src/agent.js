@@ -176,7 +176,8 @@ export const CHECKER = [
   'These are not failures:',
   '- Saying a note was saved, changed or removed when add_note, update_note or forget_note in the evidence did it. ' +
     '"No change proposed" only means no plan change is waiting for Apply.',
-  "- Repeating or explaining the app's next targets and progression rules: they apply whether or not a change is proposed.",
+  "- Giving the app's next targets or progression rules, even as advice for next time such as one more rep per set: " +
+    'the plan in the athlete data shows the next targets, and they apply whether or not a change is proposed.',
   '- Offering a change, or saying what the app would do if the athlete asks for one.',
   '- Loose wording for a proposed change, such as "the app rebuilt", when the draft also says it is proposed and nothing changes until they tap Apply.',
   'Answer with only JSON: {"verdict": "pass" or "revise", "problems": [{"rule": "R1", "quote": "the words that break it", "fix": "what to write instead"}]}. ' +

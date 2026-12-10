@@ -146,7 +146,11 @@ test('the checker fails what would mislead, not wording, and keeps its answer sh
   assert.match(CHECKER, /no tool names \(like propose_change\) and nothing addressed to a reviewer/);
   assert.match(CHECKER, /^These are not failures:$/m);
   assert.match(CHECKER, /when add_note, update_note or forget_note in the evidence did it/);
-  assert.match(CHECKER, /next targets and progression rules: they apply whether or not a change is proposed/);
+  // Reviews give the next targets as advice ("add one rep per set"), which the checker took for prescriptions.
+  assert.match(
+    CHECKER,
+    /^- Giving the app's next targets or progression rules, even as advice for next time such as one more rep per set: the plan in the athlete data shows the next targets, and they apply whether or not a change is proposed\.$/m,
+  );
   assert.match(CHECKER, /Offering a change, or saying what the app would do if the athlete asks for one/);
   assert.match(CHECKER, /Quote at most 12 words, and give each fix in one short sentence/);
   assert.match(CHECKER, /Loose wording for a proposed change, such as "the app rebuilt", when the draft also says it is proposed and nothing changes until they tap Apply/);
