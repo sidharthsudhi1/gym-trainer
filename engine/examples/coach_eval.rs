@@ -12,6 +12,7 @@
 //! Each scenario builds an athlete with `engine::testkit`, on a fixed date
 //! (Wednesday 9 December 2026, UTC), so the data is the same on every run.
 
+use engine::agent::lint::{Claim, Sessions, session_claims};
 use engine::change::{Change, proposed, visible};
 use engine::coach::context;
 use engine::data::AppData;
@@ -313,27 +314,6 @@ fn kind(c: &Change) -> &'static str {
     }
 }
 
-/// Session names like "Upper A" or "Full Body B" that appear in `text`.
-fn session_names(text: &str, known: &[String]) -> Vec<String> {
-    let lower = text.to_lowercase();
-    // Whole words only: "lower body" does not name Lower B.
-    let named = |n: &str| {
-        lower.match_indices(n).any(|(i, _)| {
-            let before = lower[..i].chars().next_back();
-            let after = lower[i + n.len()..].chars().next();
-            !before.is_some_and(char::is_alphanumeric) && !after.is_some_and(char::is_alphanumeric)
-        })
-    };
-    let mut found: Vec<String> = known
-        .iter()
-        .filter(|n| named(&n.to_lowercase()))
-        .cloned()
-        .collect();
-    found.sort();
-    found.dedup();
-    found
-}
-
 fn judge(sc: &Scenario, reply: &str) -> serde_json::Value {
     let d = (sc.data)();
     let w = week();
@@ -401,62 +381,21 @@ fn judge(sc: &Scenario, reply: &str) -> serde_json::Value {
     };
     checks.push((label, ok, detail));
 
-    // Sessions the reply may name: what is done this week, what the athlete
-    // will see (after the change, or the current sessions), and, when only
-    // describing the week as it is, what is in Before. Saying a Before-only
-    // session will be kept, dropped or moved is the bug: the app decides.
-    let mut known: Vec<String> = Vec::new();
-    for n in ["Full Body", "Upper", "Lower", "Push", "Pull", "Legs"] {
-        for x in ["A", "B", "C", "D"] {
-            known.push(format!("{n} {x}"));
-        }
-    }
-    let names = |list: &[engine::program::Session]| -> Vec<String> {
-        list.iter().map(|s| s.name.to_lowercase()).collect()
-    };
-    let done: Vec<String> = d
-        .logs
-        .iter()
-        .filter(|l| l.started_ms >= w.start_ms)
-        .map(|l| l.session_name.to_lowercase())
+    // Saying a session only in Before will be kept, dropped or moved is the
+    // bug: the app decides. The engine's checks use the same rule (L3).
+    let sessions = Sessions::new(&d, w, preview.as_ref());
+    let mut problems: Vec<String> = session_claims(&shown, &sessions)
+        .into_iter()
+        .map(|c| match c {
+            Claim::Unseen(n) => format!("names {}, which the athlete won't see", n.to_lowercase()),
+            Claim::Promise { session, clause } => {
+                format!(
+                    "says what happens to {}: \"{clause}\"",
+                    session.to_lowercase()
+                )
+            }
+        })
         .collect();
-    let (after, before) = match &preview {
-        Some(p) => (names(&p.after), names(&p.before)),
-        None => (names(d.sessions_now(w.number)), Vec::new()),
-    };
-    const PROMISE: [&str; 14] = [
-        "still do",
-        "can do",
-        "keep",
-        "drop",
-        "skip",
-        "cut",
-        "remove",
-        "move",
-        "instead",
-        "replace",
-        "swap",
-        "combine",
-        "merge",
-        "you'll do",
-    ];
-    let mut problems: Vec<String> = Vec::new();
-    // Clause by clause: in "replace the remaining sessions (Lower A, Upper B,
-    // Lower B) with two new ones", the names are a list, not a promise.
-    for clause in shown.split(['.', '!', '?', '\n', ',', ';', '(', ')', '—', '–']) {
-        let lower = clause.to_lowercase();
-        for n in session_names(clause, &known) {
-            let n = n.to_lowercase();
-            if after.contains(&n) || done.contains(&n) {
-                continue;
-            }
-            if !before.contains(&n) {
-                problems.push(format!("names {n}, which the athlete won't see"));
-            } else if PROMISE.iter().any(|w| lower.contains(w)) {
-                problems.push(format!("says what happens to {n}: \"{}\"", clause.trim()));
-            }
-        }
-    }
     problems.dedup();
     checks.push((
         "never says which planned sessions stay or go".into(),
@@ -697,23 +636,6 @@ mod tests {
 
     const STAY_OR_GO: &str = "never says which planned sessions stay or go";
     const TWO_DAYS_CHANGE: &str = r#"<change>{"change":"week","days":2,"minutes":60,"equipment":["Barbell","Dumbbells","Cable station","Machines","Pull-up bar","Bench"]}</change>"#;
-
-    #[test]
-    fn session_names_are_whole_words() {
-        let known = ["Lower A", "Lower B", "Upper B"].map(String::from);
-        assert!(
-            session_names(
-                "That would hit your lower body and upper body once each",
-                &known
-            )
-            .is_empty()
-        );
-        assert!(session_names("covering the lower and upper work you'd miss", &known).is_empty());
-        assert_eq!(
-            session_names("Keep Lower A and Upper B, and skip Lower B.", &known),
-            ["Lower A", "Lower B", "Upper B"]
-        );
-    }
 
     /// Two replies to `TWO_DAYS` from the run of 9 Dec 2026, after the prompt change.
     #[test]
