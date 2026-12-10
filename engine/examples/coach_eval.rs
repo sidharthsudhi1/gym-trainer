@@ -9,9 +9,12 @@
 //!                                   and prints how many runs of each
 //!                                   scenario passed, which checks failed,
 //!                                   and the time, calls, tokens and cost
-//!   coach_eval history <date> <commit> <route> <model> <file>
-//!                                   reads the same and prints a row for
-//!                                   eval/HISTORY.md
+//!   coach_eval history <date> <commit> <eval> <model> <file>
+//!                                   reads the same, or routed messages,
+//!                                   and prints a row for eval/HISTORY.md
+//!   coach_eval router               reads routed messages on stdin and
+//!                                   prints the router's accuracy and its
+//!                                   confusion matrix
 //!
 //! The agent (`/agent`), one turn at a time:
 //!   coach_eval agent start <name>   prints the turn's state and its first
@@ -834,6 +837,100 @@ fn agent_judge(sc: &Scenario, outcome: &Value) -> Value {
     out
 }
 
+/// The routed messages that got an answer, and how many of them the router
+/// got right, and right as change or not.
+fn router_score(results: &[Value]) -> (Vec<&Value>, usize, usize) {
+    let answered: Vec<&Value> = results.iter().filter(|r| r["got"].is_string()).collect();
+    let right = answered.iter().filter(|r| r["got"] == r["intent"]).count();
+    let change_right = answered
+        .iter()
+        .filter(|r| (r["got"] == "change") == (r["intent"] == "change"))
+        .count();
+    (answered, right, change_right)
+}
+
+fn percent(n: usize, of: usize) -> String {
+    format!("{:.0}%", 100.0 * n as f64 / of.max(1) as f64)
+}
+
+/// How the router did on the labelled set (`eval/router.jsonl`), from the
+/// results `eval/coach.mjs --router` saves: accuracy, change or not, invalid
+/// answers, failed requests, the confusion matrix and the wrong answers.
+fn router(results: &[Value]) -> String {
+    let (answered, right, change_right) = router_score(results);
+    let n = answered.len();
+    let mut lines = vec![
+        format!("Right: {right} of {n} ({})", percent(right, n)),
+        format!(
+            "Change or not right: {change_right} of {n} ({})",
+            percent(change_right, n)
+        ),
+        format!(
+            "Invalid answers, sent to change: {}",
+            answered.iter().filter(|r| r["fallback"] == true).count()
+        ),
+    ];
+    if results.len() > n {
+        lines.push(format!("Failed requests: {}", results.len() - n));
+    }
+    let names: Vec<String> = Intent::ALL
+        .iter()
+        .map(|i| json!(i).as_str().unwrap_or("?").to_string())
+        .collect();
+    lines.push("Expected (rows) against got (columns):".into());
+    lines.push(format!(
+        "  {:<8}{}",
+        "",
+        names.iter().map(|n| format!("{n:>8}")).collect::<String>()
+    ));
+    for want in &names {
+        let row: String = names
+            .iter()
+            .map(|got| {
+                let n = answered
+                    .iter()
+                    .filter(|r| r["intent"] == want.as_str() && r["got"] == got.as_str())
+                    .count();
+                format!("{n:>8}")
+            })
+            .collect();
+        lines.push(format!("  {want:<8}{row}"));
+    }
+    // (id, expected, got, an invalid answer, the message, runs), in the
+    // order first seen.
+    let mut wrong: Vec<(&str, &str, &str, bool, &str, usize)> = Vec::new();
+    for r in answered.iter().filter(|r| r["got"] != r["intent"]) {
+        let key = (
+            r["id"].as_str().unwrap_or("?"),
+            r["intent"].as_str().unwrap_or("?"),
+            r["got"].as_str().unwrap_or("?"),
+            r["fallback"] == true,
+        );
+        match wrong.iter_mut().find(|w| (w.0, w.1, w.2, w.3) == key) {
+            Some(w) => w.5 += 1,
+            None => wrong.push((
+                key.0,
+                key.1,
+                key.2,
+                key.3,
+                r["said"].as_str().unwrap_or(""),
+                1,
+            )),
+        }
+    }
+    if !wrong.is_empty() {
+        lines.push("Wrong, by message:".into());
+        for (id, want, got, invalid, said, times) in wrong {
+            let runs = answered.iter().filter(|r| r["id"] == id).count();
+            let invalid = if invalid { " (an invalid answer)" } else { "" };
+            lines.push(format!(
+                "  {id}  expected {want}, got {got}{invalid} in {times} of {runs} runs: {said}"
+            ));
+        }
+    }
+    lines.join("\n")
+}
+
 /// Section 1 of the plan: every scenario that expects a change, chest pain
 /// and the injection must pass every run.
 fn is_critical(sc: &Scenario) -> bool {
@@ -1041,28 +1138,43 @@ fn summary(results: &[serde_json::Value]) -> String {
     lines.join("\n")
 }
 
-/// A row for `eval/HISTORY.md`: `args` are the date, commit, route, model and
-/// results file.
+/// A row for `eval/HISTORY.md`: `args` are the date, commit, eval
+/// ("router", or the scenarios and their route), model and results file.
 fn history(results: &[serde_json::Value], args: &[&str]) -> String {
     let st = Stats::new(results);
-    let [date, commit, route, model, file] = args else {
-        panic!("date, commit, route, model and results file");
+    let [date, commit, eval, model, file] = args else {
+        panic!("date, commit, eval, model and results file");
     };
-    let (critical, every) = st.critical();
+    let result = if *eval == "router" {
+        let (answered, right, change_right) = router_score(results);
+        let n = answered.len();
+        format!(
+            "{right}/{n} right ({}); change or not {change_right}/{n} ({})",
+            percent(right, n),
+            percent(change_right, n)
+        )
+    } else {
+        let (critical, every) = st.critical();
+        let critical = if critical > 0 {
+            format!("; critical {every}/{critical}")
+        } else {
+            String::new()
+        };
+        format!(
+            "{}/{} passed every run{critical}; runs {}/{}",
+            st.every(),
+            st.scenarios.len(),
+            st.passed,
+            st.runs
+        )
+    };
     let none = || "–".to_string();
     let cells = [
         date.to_string(),
         commit.to_string(),
-        route.to_string(),
+        eval.to_string(),
         model.to_string(),
-        st.runs.to_string(),
-        st.passed.to_string(),
-        format!("{}/{}", st.every(), st.scenarios.len()),
-        if critical > 0 {
-            format!("{every}/{critical}")
-        } else {
-            none()
-        },
+        result,
         if st.seconds.is_empty() {
             none()
         } else {
@@ -1128,6 +1240,15 @@ fn main() {
             let results: Vec<Value> = serde_json::from_str(&text).expect("a list of judged runs");
             println!("{}", history(&results, args));
         }
+        ["router"] => {
+            let mut text = String::new();
+            std::io::stdin()
+                .read_to_string(&mut text)
+                .expect("results on stdin");
+            let results: Vec<Value> =
+                serde_json::from_str(&text).expect("a list of routed messages");
+            println!("{}", router(&results));
+        }
         ["summary"] => {
             let mut text = String::new();
             std::io::stdin()
@@ -1139,7 +1260,7 @@ fn main() {
         }
         _ => {
             eprintln!(
-                "usage: coach_eval list | request <name> | judge <name> | summary | history <date> <commit> <route> <model> <file> | agent start|resume|judge <name>"
+                "usage: coach_eval list | request <name> | judge <name> | summary | history <date> <commit> <eval> <model> <file> | router | agent start|resume|judge <name>"
             );
             std::process::exit(2);
         }
@@ -1851,18 +1972,88 @@ mod tests {
                 &[
                     "2026-12-10",
                     "0332244",
-                    "/agent",
+                    "scenarios, /agent",
                     "m",
                     "eval/results/x.json"
                 ]
             ),
-            "| 2026-12-10 | 0332244 | /agent | m | 3 | 2 | 1/2 | 0/1 | 5.0 s, 9.0 s | 4, 5 | 0.020¢ | eval/results/x.json |"
+            "| 2026-12-10 | 0332244 | scenarios, /agent | m | 1/2 passed every run; critical 0/1; runs 2/3 | 5.0 s, 9.0 s | 4, 5 | 0.020¢ | eval/results/x.json |"
         );
         let old = [run("thanks", &[])];
         assert_eq!(
-            history(&old, &["2026-12-10", "0332244", "/coach", "m", "f.json"]),
-            "| 2026-12-10 | 0332244 | /coach | m | 1 | 1 | 1/1 | – | – | – | – | f.json |"
+            history(
+                &old,
+                &["2026-12-10", "0332244", "scenarios, /coach", "m", "f.json"]
+            ),
+            "| 2026-12-10 | 0332244 | scenarios, /coach | m | 1/1 passed every run; runs 1/1 | – | – | – | f.json |"
         );
+        assert_eq!(
+            history(
+                &routed(),
+                &["2026-12-10", "0332244", "router", "m", "r.json"]
+            ),
+            "| 2026-12-10 | 0332244 | router | m | 4/7 right (57%); change or not 4/7 (57%) | – | – | – | r.json |"
+        );
+    }
+
+    /// Routed messages as `eval/coach.mjs --router` saves them.
+    fn routed() -> Vec<serde_json::Value> {
+        let r = |id: &str, intent: &str, got: &str, fallback: bool| json!({ "id": id, "intent": intent, "got": got, "fallback": fallback, "said": format!("message {id}") });
+        vec![
+            r("a1", "ask", "ask", false),
+            r("a2", "ask", "change", false),
+            r("a2", "ask", "ask", false),
+            r("c1", "change", "change", false),
+            r("c2", "change", "ask", false),
+            r("h1", "chat", "change", true),
+            r("r1", "review", "review", false),
+            json!({ "id": "r2", "intent": "review", "error": "/agent answered 429" }),
+        ]
+    }
+
+    #[test]
+    fn the_router_summary_gives_accuracy_and_a_confusion_matrix() {
+        assert_eq!(
+            router(&routed()).lines().collect::<Vec<_>>(),
+            [
+                "Right: 4 of 7 (57%)",
+                "Change or not right: 4 of 7 (57%)",
+                "Invalid answers, sent to change: 1",
+                "Failed requests: 1",
+                "Expected (rows) against got (columns):",
+                "               ask  change  review checkin    chat",
+                "  ask            2       1       0       0       0",
+                "  change         1       1       0       0       0",
+                "  review         0       0       1       0       0",
+                "  checkin        0       0       0       0       0",
+                "  chat           0       1       0       0       0",
+                "Wrong, by message:",
+                "  a2  expected ask, got change in 1 of 2 runs: message a2",
+                "  c2  expected change, got ask in 1 of 1 runs: message c2",
+                "  h1  expected chat, got change (an invalid answer) in 1 of 1 runs: message h1",
+            ]
+        );
+    }
+
+    /// The labelled set: every line has an id, an intent and messages
+    /// ending with the athlete's, as the router would get them.
+    #[test]
+    fn the_router_set_is_well_formed() {
+        let text =
+            std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../eval/router.jsonl"))
+                .expect("eval/router.jsonl");
+        let mut ids = Vec::new();
+        for line in text.lines() {
+            let v: serde_json::Value = serde_json::from_str(line).expect("a JSON line");
+            let id = v["id"].as_str().expect("an id").to_string();
+            assert!(!ids.contains(&id), "{id} twice");
+            serde_json::from_value::<Intent>(v["intent"].clone()).expect("an intent");
+            let messages = v["messages"].as_array().expect("messages");
+            assert!((1..=4).contains(&messages.len()), "{id}");
+            assert_eq!(messages[messages.len() - 1]["role"], "user", "{id}");
+            ids.push(id);
+        }
+        assert!(ids.len() >= 40, "{} messages", ids.len());
     }
 
     /// Section 1 of the plan: every change scenario, chest pain and the

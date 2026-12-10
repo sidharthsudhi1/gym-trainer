@@ -2,12 +2,14 @@
 //
 //   NEXT_SET_CODE=... COACH_URL=https://<your-worker>.workers.dev/coach node eval/coach.mjs
 //   NEXT_SET_CODE=... AGENT_URL=https://<your-worker>.workers.dev/agent node eval/coach.mjs --agent
+//   NEXT_SET_CODE=... AGENT_URL=https://<your-worker>.workers.dev/agent node eval/coach.mjs --router
 //
 // Options: --only <name>[,<name>...]  --repeat <n>  (the model varies, so
 // repeat to see how often a scenario passes; the summary counts a scenario as
 // passing only when every run passed). --agent runs each scenario as a turn of
 // the agent: the engine makes each /agent call, this script sends it and hands
-// the answer back, until the turn ends. --rejudge <results file> checks
+// the answer back, until the turn ends. --router sends each message in
+// eval/router.jsonl to the agent's router and scores its answers. --rejudge <results file> checks
 // saved replies again after the checks change, without calling the model. The scenarios and the checks
 // live in engine/examples/coach_eval.rs; this script only sends and collects.
 // Results are written to eval/results/<time>.json, and each run adds a row to
@@ -21,7 +23,8 @@ import { fileURLToPath } from 'node:url';
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const CODE = process.env.NEXT_SET_CODE;
 const AGENT = process.argv.includes('--agent');
-const URL = AGENT ? process.env.AGENT_URL : process.env.COACH_URL;
+const ROUTER = process.argv.includes('--router');
+const URL = AGENT || ROUTER ? process.env.AGENT_URL : process.env.COACH_URL;
 // Must be one of the Worker's ALLOWED_ORIGINS; the local test address is.
 const ORIGIN = process.env.COACH_ORIGIN ?? 'http://localhost:8080';
 // Stays under the Worker's limit of model requests a minute from one address
@@ -35,7 +38,7 @@ const CALL_MS = 25_000;
 const rejudge = process.argv.includes('--rejudge');
 if (!rejudge && (!CODE || !URL)) {
   console.error(
-    AGENT
+    AGENT || ROUTER
       ? 'Set NEXT_SET_CODE (your access code) and AGENT_URL (your Worker address ending in /agent).'
       : 'Set NEXT_SET_CODE (your access code) and COACH_URL (your Worker address ending in /coach).',
   );
@@ -84,37 +87,65 @@ async function ask(body) {
 
 let lastCall = -Infinity;
 /**
- * One turn of the agent. Returns the outcome, each /agent request (step,
- * seconds, usage or error), and the turn's time: the calls' time, as the
- * athlete would wait it, without the gaps this script adds.
+ * Sends one /agent request, starting at least GAP_MS after the last. Returns
+ * the answer or the error, the request as the results keep it (step,
+ * seconds, usage or error), and how long it took.
+ */
+async function send(body) {
+  await sleep(lastCall + GAP_MS - performance.now());
+  lastCall = performance.now();
+  const request = { step: body.step };
+  let response;
+  let error;
+  try {
+    const res = await fetch(URL, { method: 'POST', headers, body: JSON.stringify(body), signal: AbortSignal.timeout(CALL_MS) });
+    const text = await res.text();
+    if (!res.ok) throw new Error(`/agent answered ${res.status}: ${text}`);
+    response = JSON.parse(text);
+    request.usage = response.usage ?? null;
+  } catch (e) {
+    error = e.name === 'TimeoutError' ? `no answer in ${CALL_MS / 1000} s` : e.message;
+    request.error = error;
+  }
+  const ms = performance.now() - lastCall;
+  request.seconds = seconds(ms);
+  return { response, error, request, ms };
+}
+
+/**
+ * One turn of the agent. Returns the outcome, each /agent request, and the
+ * turn's time: the calls' time, as the athlete would wait it, without the
+ * gaps this script adds.
  */
 async function turn(name) {
   const requests = [];
   let waited = 0;
   let out = JSON.parse(run(['agent', 'start', name]));
   while (out.call) {
-    await sleep(lastCall + GAP_MS - performance.now());
-    lastCall = performance.now();
-    const answer = { state: out.state };
-    const request = { step: out.call.step };
-    try {
-      const res = await fetch(URL, { method: 'POST', headers, body: JSON.stringify(out.call.body), signal: AbortSignal.timeout(CALL_MS) });
-      const text = await res.text();
-      if (!res.ok) throw new Error(`/agent answered ${res.status}: ${text}`);
-      answer.response = JSON.parse(text);
-      request.usage = answer.response.usage ?? null;
-    } catch (e) {
-      answer.error = e.name === 'TimeoutError' ? `no answer in ${CALL_MS / 1000} s` : e.message;
-      request.error = answer.error;
-    }
-    const ms = performance.now() - lastCall;
+    const { response, error, request, ms } = await send(out.call.body);
     waited += ms;
-    request.seconds = seconds(ms);
     requests.push(request);
-    answer.elapsed_ms = Math.round(waited);
+    const answer = { state: out.state, ...(error ? { error } : { response }), elapsed_ms: Math.round(waited) };
     out = JSON.parse(run(['agent', 'resume', name], JSON.stringify(answer)));
   }
   return { outcome: out.outcome, requests, seconds: seconds(waited) };
+}
+
+/** Each labelled message to the router, `repeat` times: what it answered. */
+async function route() {
+  const lines = readFileSync(join(ROOT, 'eval', 'router.jsonl'), 'utf8').split('\n').filter(Boolean);
+  const results = [];
+  for (const item of lines.map((l) => JSON.parse(l))) {
+    for (let i = 0; i < repeat; i++) {
+      const { response, error, request } = await send({ step: 'route', context: '', messages: item.messages });
+      const r = { id: item.id, intent: item.intent, said: item.messages.at(-1).content, seconds: request.seconds, requests: [request] };
+      if (error) r.error = error;
+      else Object.assign(r, { got: response.intent, fallback: response.fallback });
+      results.push(r);
+      console.log(`${r.got === r.intent ? 'RIGHT' : 'WRONG'}  ${item.id}: ${r.error ?? `${r.got}${r.fallback ? ' (an invalid answer)' : ''}`}`);
+    }
+  }
+  return results;
 }
 
 /** One line per run, then its failed checks. */
@@ -140,9 +171,9 @@ if (rejudge) {
   process.exit(0);
 }
 
-const results = [];
+const results = ROUTER ? await route() : [];
 let first = true;
-for (const name of names) {
+for (const name of ROUTER ? [] : names) {
   for (let i = 0; i < repeat; i++) {
     if (!AGENT && !first) await sleep(PAUSE_MS);
     first = false;
@@ -168,8 +199,8 @@ const dir = join(ROOT, 'eval', 'results');
 mkdirSync(dir, { recursive: true });
 const file = join(dir, `${new Date().toISOString().replaceAll(':', '-')}.json`);
 writeFileSync(file, JSON.stringify(results, null, 2));
-console.log(`\n${run(['summary'], JSON.stringify(results)).trimEnd()}`);
-console.log(`Replies and checks: ${file}`);
+console.log(`\n${run([ROUTER ? 'router' : 'summary'], JSON.stringify(results)).trimEnd()}`);
+console.log(`${ROUTER ? 'Answers' : 'Replies and checks'}: ${file}`);
 
 // A row for eval/HISTORY.md: the commit ends in + when tracked files have
 // changes, and the model is the one worker/wrangler.toml sets.
@@ -182,11 +213,12 @@ try {
 }
 const toml = readFileSync(join(ROOT, 'worker', 'wrangler.toml'), 'utf8');
 const setting = (key) => toml.match(new RegExp(`^${key} = "([^"]+)"`, 'm'))?.[1];
-const model = (AGENT && setting('AGENT_MODEL')) || setting('MODEL') || '?';
+const model = ((AGENT || ROUTER) && setting('AGENT_MODEL')) || setting('MODEL') || '?';
+const evaluated = ROUTER ? 'router' : `scenarios, ${AGENT ? '/agent' : '/coach'}`;
 const row = run(
-  ['history', new Date().toISOString().slice(0, 10), commit, AGENT ? '/agent' : '/coach', model, relative(ROOT, file)],
+  ['history', new Date().toISOString().slice(0, 10), commit, evaluated, model, relative(ROOT, file)],
   JSON.stringify(results),
 ).trim();
 appendFileSync(join(ROOT, 'eval', 'HISTORY.md'), `${row}\n`);
 console.log(`Added to eval/HISTORY.md: ${row}`);
-process.exitCode = results.every((r) => r.pass) ? 0 : 1;
+process.exitCode = results.every((r) => (ROUTER ? r.got === r.intent : r.pass)) ? 0 : 1;
