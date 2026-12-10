@@ -99,13 +99,15 @@ async function ask(body) {
 /**
  * Sends one /agent request, starting at least GAP_MS after the last. Returns
  * the answer or the error, the request as the results keep it (step,
- * seconds, usage or error; for a check, what it checked and its verdict),
- * and how long it took.
+ * seconds, usage or error; for an act, what the model wrote and called, and
+ * the problems it was asked to fix; for a check, what it checked and its
+ * verdict), and how long it took.
  */
 async function send(body) {
   await pace();
   const request = { step: body.step };
   if (body.step === 'check') Object.assign(request, { message: body.messages[0].content, draft: body.draft, evidence: body.evidence });
+  if (body.step === 'act' && body.revise) request.revise = body.revise;
   let response;
   let error;
   try {
@@ -115,6 +117,10 @@ async function send(body) {
     response = JSON.parse(text);
     request.usage = response.usage ?? null;
     if (body.step === 'check') Object.assign(request, { verdict: response.verdict, problems: response.problems, fallback: response.fallback });
+    if (body.step === 'act') {
+      const calls = (response.tool_calls ?? []).map((c) => `${c.function?.name}(${c.function?.arguments ?? ''})`);
+      Object.assign(request, { wrote: response.content ?? '', calls });
+    }
   } catch (e) {
     error = e.name === 'TimeoutError' ? `no answer in ${CALL_MS / 1000} s` : e.message;
     request.error = error;
