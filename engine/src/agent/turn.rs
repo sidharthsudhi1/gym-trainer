@@ -354,13 +354,11 @@ impl Turn {
             .iter()
             .map(|(id, name, args)| json!({ "id": id, "type": "function", "function": { "name": name, "arguments": args } }))
             .collect();
-        let said = if content.is_empty() {
-            Value::Null
-        } else {
-            json!(clip(&content, MESSAGE))
-        };
+        // The athlete never sees text that comes with tool calls, so the
+        // model doesn't get it back either: told it had replied, it wrote
+        // only a follow-up, and the athlete lost the reply.
         self.messages
-            .push(json!({ "role": "assistant", "content": said, "tool_calls": echoed }));
+            .push(json!({ "role": "assistant", "content": null, "tool_calls": echoed }));
         let mut label = String::new();
         for (id, name, args) in &calls {
             let (ok, text) = match self.tools.run(d, name, args, now_ms, week, date) {
@@ -651,6 +649,23 @@ mod tests {
         run.ok(d, route("change"));
         run.tools(d, &[("propose_change", r#"{"change":"week","days":2}"#)]);
         run
+    }
+
+    #[test]
+    fn text_that_comes_with_tool_calls_is_not_sent_back() {
+        // The athlete never sees it. Sent back, it told the model it had
+        // replied already, and the next round wrote only "Saved that note."
+        let d = athlete(3, 1);
+        let mut run = two_days_turn(&d);
+        let note = json!([{ "id": "call_9", "type": "function", "function": { "name": "add_note", "arguments": r#"{"text":"Left knee is sore."}"# } }]);
+        run.ok(
+            &d,
+            json!({ "content": GOOD, "tool_calls": note, "usage": {} }),
+        );
+        let sent = run.call().body["messages"].as_array().unwrap();
+        let echoed = &sent[sent.len() - 2];
+        assert_eq!(echoed["tool_calls"][0]["function"]["name"], "add_note");
+        assert_eq!(echoed["content"], Value::Null);
     }
 
     #[test]
