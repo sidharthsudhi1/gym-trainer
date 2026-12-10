@@ -123,8 +123,10 @@ test('each intent has its specialist, and changes go through propose_change', ()
   assert.match(SPECIALISTS.checkin, /propose_change/);
   assert.match(
     SPECIALISTS.checkin,
-    /If a note names pain or an injury, propose a lasting change that spares it \(a swap, or a plan change with spare\), and say they can skip it if it is better now/,
+    /^- First read the notes\. If one names pain or an injury, call propose_change before you write, for a lasting change that spares it /m,
   );
+  assert.match(SPECIALISTS.checkin, /\(a swap of the exercise that hurts, or a plan change with spare\), and say they can skip it if it is better now/);
+  assert.match(SPECIALISTS.checkin, /^- Otherwise, if one change to the plan would help most/m);
   assert.match(SPECIALISTS.review, /Do not propose plan changes/);
   assert.match(SPECIALISTS.chat, /at most 40 words/);
 });
@@ -144,22 +146,23 @@ test('the checker fails what would mislead, not wording, and keeps its answer sh
   assert.match(CHECKER, /no tool names \(like propose_change\) and nothing addressed to a reviewer/);
   assert.match(CHECKER, /^These are not failures:$/m);
   assert.match(CHECKER, /when add_note, update_note or forget_note in the evidence did it/);
-  assert.match(CHECKER, /and its progression rules: they apply whether or not a change is proposed/);
+  assert.match(CHECKER, /next targets and progression rules: they apply whether or not a change is proposed/);
   assert.match(CHECKER, /Offering a change, or saying what the app would do if the athlete asks for one/);
-  assert.match(CHECKER, /Quote at most 12 words, and keep "misleads" and "fix" to one short sentence each/);
-  assert.match(CHECKER, /"misleads": "what the athlete would wrongly believe or do"/);
-  assert.match(CHECKER, /Give the verdict last: revise when a listed problem would mislead the athlete, otherwise pass/);
-  assert.match(CHECKER, /next targets, from the plan in the athlete data or the evidence/);
+  assert.match(CHECKER, /Quote at most 12 words, and give each fix in one short sentence/);
+  assert.match(CHECKER, /Loose wording for a proposed change, such as "the app rebuilt", when the draft also says it is proposed and nothing changes until they tap Apply/);
   // The examples follow the rules they teach.
   for (const [, quote] of CHECKER.matchAll(/"quote": "([^"]*)"/g)) {
     if (quote !== 'the words that break it') assert.ok(quote.split(' ').length <= 12, quote);
   }
   const answers = [...CHECKER.matchAll(/^Answer: (.*)$/gm)].map(([, a]) => JSON.parse(a));
-  assert.equal(answers.length, 3);
+  assert.equal(answers.length, 4);
   for (const a of answers) {
-    assert.deepEqual(Object.keys(a), ['problems', 'verdict']);
-    for (const problem of a.problems) assert.deepEqual(Object.keys(problem), ['rule', 'quote', 'misleads', 'fix']);
+    assert.deepEqual(Object.keys(a), ['verdict', 'problems']);
+    for (const problem of a.problems) assert.deepEqual(Object.keys(problem), ['rule', 'quote', 'fix']);
   }
+  // Example 4: loose wording around a clear proposal passes.
+  assert.deepEqual(answers[3], { verdict: 'pass', problems: [] });
+  assert.match(CHECKER, /^Draft: I've proposed a change: the app rebuilt your sessions to fit 45 minutes\./m);
 });
 
 test('propose_change counts days from now, and keeps lasting changes for plan', () => {
@@ -259,9 +262,9 @@ test('check sends the message, draft, evidence and card to the checker, for a JS
   const { properties } = up.response_format.json_schema.schema;
   assert.deepEqual(properties.verdict.enum, ['pass', 'revise']);
   assert.deepEqual(properties.problems.items.properties.rule.enum, ['R1', 'R2', 'R3', 'R4', 'R5']);
-  // The problems come first, each saying how it misleads, so the verdict follows the reasoning.
-  assert.deepEqual(Object.keys(properties), ['problems', 'verdict']);
-  assert.deepEqual(Object.keys(properties.problems.items.properties), ['rule', 'quote', 'misleads', 'fix']);
+  // Listing problems first made the checker find some in good drafts (change 2), so the verdict comes first.
+  assert.deepEqual(Object.keys(properties), ['verdict', 'problems']);
+  assert.deepEqual(Object.keys(properties.problems.items.properties), ['rule', 'quote', 'fix']);
   assert.deepEqual(up.messages, [
     { role: 'system', content: CHECKER },
     {
