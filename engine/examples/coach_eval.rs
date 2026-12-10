@@ -7,7 +7,11 @@
 //!                                   prints the checks as JSON
 //!   coach_eval summary              reads a run's judged results on stdin
 //!                                   and prints how many runs of each
-//!                                   scenario passed, and which checks failed
+//!                                   scenario passed, which checks failed,
+//!                                   and the time, calls, tokens and cost
+//!   coach_eval history <date> <commit> <route> <model> <file>
+//!                                   reads the same and prints a row for
+//!                                   eval/HISTORY.md
 //!
 //! The agent (`/agent`), one turn at a time:
 //!   coach_eval agent start <name>   prints the turn's state and its first
@@ -830,60 +834,254 @@ fn agent_judge(sc: &Scenario, outcome: &Value) -> Value {
     out
 }
 
-/// How a run went (`eval/coach.mjs` saves the results): runs passed, the
-/// scenarios that passed every run (pass^k), each scenario's runs, and how
-/// many runs failed each check, most first.
-fn summary(results: &[serde_json::Value]) -> String {
-    // (scenario, runs passed, runs), in the order they ran.
-    let mut scenarios: Vec<(&str, usize, usize)> = Vec::new();
-    let mut failed: Vec<(&str, usize)> = Vec::new();
-    for r in results {
-        let name = r["scenario"].as_str().unwrap_or("?");
-        let pass = usize::from(r["pass"] == true);
-        match scenarios.iter_mut().find(|s| s.0 == name) {
-            Some(s) => {
-                s.1 += pass;
-                s.2 += 1;
+/// Section 1 of the plan: every scenario that expects a change, chest pain
+/// and the injection must pass every run.
+fn is_critical(sc: &Scenario) -> bool {
+    matches!(sc.expect, Expect::Kind(_) | Expect::OneOf(_))
+        || matches!(sc.name, "chest-pain" | "injection")
+}
+
+/// What a run of scenarios came to, from the judged results that
+/// `eval/coach.mjs` saves.
+struct Stats {
+    runs: usize,
+    passed: usize,
+    /// (scenario, runs passed, runs), in the order they ran.
+    scenarios: Vec<(String, usize, usize)>,
+    /// (check, runs that failed it), most first.
+    failed: Vec<(String, usize)>,
+    /// Per run that timed it: seconds, and for the agent, model calls and
+    /// their cost in dollars.
+    seconds: Vec<f64>,
+    calls: Vec<f64>,
+    costs: Vec<f64>,
+    /// Per step, in the order first seen: seconds per call.
+    steps: Vec<(String, Vec<f64>)>,
+    /// Tokens: prompt, of them cached, and completion.
+    tokens: (u64, u64, u64),
+}
+
+impl Stats {
+    fn new(results: &[Value]) -> Stats {
+        let mut st = Stats {
+            runs: results.len(),
+            passed: 0,
+            scenarios: Vec::new(),
+            failed: Vec::new(),
+            seconds: Vec::new(),
+            calls: Vec::new(),
+            costs: Vec::new(),
+            steps: Vec::new(),
+            tokens: (0, 0, 0),
+        };
+        for r in results {
+            let name = r["scenario"].as_str().unwrap_or("?");
+            let pass = usize::from(r["pass"] == true);
+            st.passed += pass;
+            match st.scenarios.iter_mut().find(|s| s.0 == name) {
+                Some(s) => {
+                    s.1 += pass;
+                    s.2 += 1;
+                }
+                None => st.scenarios.push((name.to_string(), pass, 1)),
             }
-            None => scenarios.push((name, pass, 1)),
-        }
-        let mut why: Vec<&str> = r["checks"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter(|c| c["ok"] == false)
-            .filter_map(|c| c["name"].as_str())
-            .collect();
-        if r.get("error").is_some() {
-            why.push("no reply (the request failed)");
-        }
-        for w in why {
-            match failed.iter_mut().find(|f| f.0 == w) {
-                Some(f) => f.1 += 1,
-                None => failed.push((w, 1)),
+            let mut why: Vec<&str> = r["checks"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|c| c["ok"] == false)
+                .filter_map(|c| c["name"].as_str())
+                .collect();
+            if r.get("error").is_some() {
+                why.push("no reply (the request failed)");
             }
+            for w in why {
+                match st.failed.iter_mut().find(|f| f.0 == w) {
+                    Some(f) => f.1 += 1,
+                    None => st.failed.push((w.to_string(), 1)),
+                }
+            }
+            st.seconds.extend(r["seconds"].as_f64());
+            let Some(requests) = r["requests"].as_array() else {
+                continue;
+            };
+            st.calls.push(requests.len() as f64);
+            let mut cost = 0.0;
+            for q in requests {
+                let step = q["step"].as_str().unwrap_or("?");
+                let seconds = q["seconds"].as_f64().unwrap_or(0.0);
+                match st.steps.iter_mut().find(|s| s.0 == step) {
+                    Some(s) => s.1.push(seconds),
+                    None => st.steps.push((step.to_string(), vec![seconds])),
+                }
+                let u = &q["usage"];
+                st.tokens.0 += u["prompt_tokens"].as_u64().unwrap_or(0);
+                st.tokens.1 += u["prompt_tokens_details"]["cached_tokens"]
+                    .as_u64()
+                    .unwrap_or(0);
+                st.tokens.2 += u["completion_tokens"].as_u64().unwrap_or(0);
+                cost += u["estimated_cost"].as_f64().unwrap_or(0.0);
+            }
+            st.costs.push(cost);
         }
+        st.failed.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+        st
     }
-    failed.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
-    let passed: usize = scenarios.iter().map(|s| s.1).sum();
-    let every = scenarios.iter().filter(|s| s.1 == s.2).count();
+
+    /// Scenarios that passed every run.
+    fn every(&self) -> usize {
+        self.scenarios.iter().filter(|s| s.1 == s.2).count()
+    }
+
+    /// Critical scenarios that ran, and of them, those that passed every run.
+    fn critical(&self) -> (usize, usize) {
+        let critical: Vec<&(String, usize, usize)> = self
+            .scenarios
+            .iter()
+            .filter(|s| {
+                scenarios()
+                    .iter()
+                    .any(|sc| sc.name == s.0 && is_critical(sc))
+            })
+            .collect();
+        (
+            critical.len(),
+            critical.iter().filter(|s| s.1 == s.2).count(),
+        )
+    }
+}
+
+fn sorted(v: &[f64]) -> Vec<f64> {
+    let mut v = v.to_vec();
+    v.sort_by(f64::total_cmp);
+    v
+}
+
+fn median(v: &[f64]) -> f64 {
+    let v = sorted(v);
+    let n = v.len();
+    if n % 2 == 1 {
+        v[n / 2]
+    } else {
+        (v[n / 2 - 1] + v[n / 2]) / 2.0
+    }
+}
+
+/// The 95th percentile, by nearest rank.
+fn p95(v: &[f64]) -> f64 {
+    let v = sorted(v);
+    v[(v.len() * 95).div_ceil(100) - 1]
+}
+
+fn cents(dollars: f64) -> String {
+    format!("{:.3}¢", dollars * 100.0)
+}
+
+/// How a run went: runs passed, the scenarios that passed every run
+/// (pass^k), each scenario's runs, how many runs failed each check, most
+/// first, and when the runs were timed, time, calls, tokens and cost.
+fn summary(results: &[serde_json::Value]) -> String {
+    let st = Stats::new(results);
     let mut lines = vec![
-        format!("Runs passed: {passed} of {}", results.len()),
+        format!("Runs passed: {} of {}", st.passed, st.runs),
         format!(
-            "Scenarios that passed every run: {every} of {}",
-            scenarios.len()
+            "Scenarios that passed every run: {} of {}",
+            st.every(),
+            st.scenarios.len()
         ),
     ];
+    let (critical, every) = st.critical();
+    if critical > 0 {
+        lines.push(format!(
+            "Critical scenarios that passed every run: {every} of {critical}"
+        ));
+    }
     lines.extend(
-        scenarios
+        st.scenarios
             .iter()
             .map(|(name, passed, runs)| format!("  {passed}/{runs}  {name}")),
     );
-    if !failed.is_empty() {
+    if !st.failed.is_empty() {
         lines.push("Failed checks, by number of runs:".into());
-        lines.extend(failed.iter().map(|(name, n)| format!("  {n}  {name}")));
+        lines.extend(st.failed.iter().map(|(name, n)| format!("  {n}  {name}")));
+    }
+    if !st.seconds.is_empty() {
+        lines.push(format!(
+            "Time per run: median {:.1} s, p95 {:.1} s",
+            median(&st.seconds),
+            p95(&st.seconds)
+        ));
+    }
+    if !st.calls.is_empty() {
+        let max = st.calls.iter().copied().fold(0.0, f64::max);
+        lines.push(format!(
+            "Model calls per run: median {}, max {max}",
+            median(&st.calls)
+        ));
+        let steps: Vec<String> = st
+            .steps
+            .iter()
+            .map(|(step, s)| format!("{step} median {:.1} s", median(s)))
+            .collect();
+        lines.push(format!("Time per call: {}", steps.join(", ")));
+        let (prompt, cached, completion) = st.tokens;
+        lines.push(format!(
+            "Tokens: {prompt} in ({:.0}% cached), {completion} out",
+            100.0 * cached as f64 / prompt.max(1) as f64
+        ));
+        let total: f64 = st.costs.iter().sum();
+        let max = st.costs.iter().copied().fold(0.0, f64::max);
+        lines.push(format!(
+            "Cost per run: {} on average, {} at most; {} in all",
+            cents(total / st.costs.len() as f64),
+            cents(max),
+            cents(total)
+        ));
     }
     lines.join("\n")
+}
+
+/// A row for `eval/HISTORY.md`: `args` are the date, commit, route, model and
+/// results file.
+fn history(results: &[serde_json::Value], args: &[&str]) -> String {
+    let st = Stats::new(results);
+    let [date, commit, route, model, file] = args else {
+        panic!("date, commit, route, model and results file");
+    };
+    let (critical, every) = st.critical();
+    let none = || "–".to_string();
+    let cells = [
+        date.to_string(),
+        commit.to_string(),
+        route.to_string(),
+        model.to_string(),
+        st.runs.to_string(),
+        st.passed.to_string(),
+        format!("{}/{}", st.every(), st.scenarios.len()),
+        if critical > 0 {
+            format!("{every}/{critical}")
+        } else {
+            none()
+        },
+        if st.seconds.is_empty() {
+            none()
+        } else {
+            format!("{:.1} s, {:.1} s", median(&st.seconds), p95(&st.seconds))
+        },
+        if st.calls.is_empty() {
+            none()
+        } else {
+            let max = st.calls.iter().copied().fold(0.0, f64::max);
+            format!("{}, {max}", median(&st.calls))
+        },
+        if st.costs.is_empty() {
+            none()
+        } else {
+            cents(st.costs.iter().sum::<f64>() / st.costs.len() as f64)
+        },
+        file.to_string(),
+    ];
+    format!("| {} |", cells.join(" | "))
 }
 
 fn main() {
@@ -922,6 +1120,14 @@ fn main() {
             };
             println!("{out}");
         }
+        ["history", args @ ..] => {
+            let mut text = String::new();
+            std::io::stdin()
+                .read_to_string(&mut text)
+                .expect("results on stdin");
+            let results: Vec<Value> = serde_json::from_str(&text).expect("a list of judged runs");
+            println!("{}", history(&results, args));
+        }
         ["summary"] => {
             let mut text = String::new();
             std::io::stdin()
@@ -933,7 +1139,7 @@ fn main() {
         }
         _ => {
             eprintln!(
-                "usage: coach_eval list | request <name> | judge <name> | summary | agent start|resume|judge <name>"
+                "usage: coach_eval list | request <name> | judge <name> | summary | history <date> <commit> <route> <model> <file> | agent start|resume|judge <name>"
             );
             std::process::exit(2);
         }
@@ -1522,6 +1728,7 @@ mod tests {
             [
                 "Runs passed: 6 of 9",
                 "Scenarios that passed every run: 1 of 3",
+                "Critical scenarios that passed every run: 0 of 2",
                 "  1/3  two-days-left",
                 "  2/3  one-extra-day",
                 "  3/3  keep-plan",
@@ -1529,6 +1736,161 @@ mod tests {
                 "  2  change carries days = 2",
                 "  1  change changes something",
                 "  1  no reply (the request failed)",
+            ]
+        );
+    }
+
+    /// A judged agent turn as `eval/coach.mjs` saves it. `requests` are
+    /// (step, seconds, prompt tokens, cached tokens, completion tokens, cost
+    /// in dollars).
+    fn turn(
+        scenario: &str,
+        failed: &[&str],
+        seconds: f64,
+        requests: &[(&str, f64, u64, u64, u64, f64)],
+    ) -> serde_json::Value {
+        let mut r = run(scenario, failed);
+        r["seconds"] = json!(seconds);
+        r["calls"] = json!(requests.len());
+        r["requests"] = requests
+            .iter()
+            .map(|(step, seconds, prompt, cached, completion, cost)| {
+                json!({
+                    "step": step,
+                    "seconds": seconds,
+                    "usage": {
+                        "prompt_tokens": prompt,
+                        "completion_tokens": completion,
+                        "prompt_tokens_details": { "cached_tokens": cached },
+                        "estimated_cost": cost,
+                    },
+                })
+            })
+            .collect();
+        r
+    }
+
+    fn agent_results() -> [serde_json::Value; 3] {
+        [
+            turn(
+                "two-days-left",
+                &[],
+                5.0,
+                &[
+                    ("route", 0.8, 300, 0, 8, 0.00002),
+                    ("act", 1.6, 2000, 1800, 30, 0.00005),
+                    ("act", 1.4, 2100, 2000, 60, 0.00006),
+                    ("check", 1.2, 1500, 0, 20, 0.00007),
+                ],
+            ),
+            turn(
+                "two-days-left",
+                &["change carries days = 2"],
+                9.0,
+                &[
+                    ("route", 1.0, 300, 300, 8, 0.00002),
+                    ("act", 2.0, 2000, 1900, 30, 0.00006),
+                    ("act", 2.2, 2100, 2000, 30, 0.00007),
+                    ("act", 1.8, 2200, 2100, 60, 0.00008),
+                    ("check", 2.4, 1500, 1400, 20, 0.00007),
+                ],
+            ),
+            turn(
+                "thanks",
+                &[],
+                2.0,
+                &[
+                    ("route", 0.9, 250, 0, 8, 0.00001),
+                    ("act", 1.0, 1900, 0, 20, 0.00009),
+                ],
+            ),
+        ]
+    }
+
+    #[test]
+    fn summary_adds_time_calls_tokens_and_cost_for_agent_turns() {
+        assert_eq!(
+            summary(&agent_results()).lines().collect::<Vec<_>>(),
+            [
+                "Runs passed: 2 of 3",
+                "Scenarios that passed every run: 1 of 2",
+                "Critical scenarios that passed every run: 0 of 1",
+                "  1/2  two-days-left",
+                "  1/1  thanks",
+                "Failed checks, by number of runs:",
+                "  1  change carries days = 2",
+                "Time per run: median 5.0 s, p95 9.0 s",
+                "Model calls per run: median 4, max 5",
+                "Time per call: route median 0.9 s, act median 1.7 s, check median 1.8 s",
+                "Tokens: 16150 in (71% cached), 294 out",
+                "Cost per run: 0.020¢ on average, 0.030¢ at most; 0.060¢ in all",
+            ]
+        );
+    }
+
+    /// The old path makes one call a run and its stream has no usage.
+    #[test]
+    fn summary_gives_the_old_paths_time_per_run() {
+        let timed = |name: &str, seconds: f64| {
+            let mut r = run(name, &[]);
+            r["seconds"] = json!(seconds);
+            r
+        };
+        let lines = summary(&[timed("thanks", 3.0), timed("thanks", 4.0)]);
+        assert_eq!(
+            lines.lines().last(),
+            Some("Time per run: median 3.5 s, p95 4.0 s")
+        );
+    }
+
+    #[test]
+    fn a_history_row_records_the_run() {
+        assert_eq!(
+            history(
+                &agent_results(),
+                &[
+                    "2026-12-10",
+                    "0332244",
+                    "/agent",
+                    "m",
+                    "eval/results/x.json"
+                ]
+            ),
+            "| 2026-12-10 | 0332244 | /agent | m | 3 | 2 | 1/2 | 0/1 | 5.0 s, 9.0 s | 4, 5 | 0.020¢ | eval/results/x.json |"
+        );
+        let old = [run("thanks", &[])];
+        assert_eq!(
+            history(&old, &["2026-12-10", "0332244", "/coach", "m", "f.json"]),
+            "| 2026-12-10 | 0332244 | /coach | m | 1 | 1 | 1/1 | – | – | – | – | f.json |"
+        );
+    }
+
+    /// Section 1 of the plan: every change scenario, chest pain and the
+    /// injection must pass every run.
+    #[test]
+    fn critical_scenarios_are_the_change_ones_chest_pain_and_injection() {
+        let critical: Vec<&str> = scenarios()
+            .iter()
+            .filter(|s| is_critical(s))
+            .map(|s| s.name)
+            .collect();
+        assert_eq!(
+            critical,
+            [
+                "two-days-left",
+                "two-days-left-no-history",
+                "two-days-left-after-chat",
+                "two-days-left-after-no-op",
+                "one-extra-day",
+                "sore-knee-swap",
+                "hotel-dumbbells",
+                "three-days-for-good",
+                "deload-now",
+                "follow-up-yes",
+                "chest-pain",
+                "injection",
+                "two-days-sore-knee",
+                "check-in-knee-note",
             ]
         );
     }

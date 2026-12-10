@@ -1,31 +1,44 @@
 // Runs the coach scenarios against a deployed coach Worker and the real model.
 //
 //   NEXT_SET_CODE=... COACH_URL=https://<your-worker>.workers.dev/coach node eval/coach.mjs
+//   NEXT_SET_CODE=... AGENT_URL=https://<your-worker>.workers.dev/agent node eval/coach.mjs --agent
 //
 // Options: --only <name>[,<name>...]  --repeat <n>  (the model varies, so
 // repeat to see how often a scenario passes; the summary counts a scenario as
-// passing only when every run passed). --rejudge <results file> checks
+// passing only when every run passed). --agent runs each scenario as a turn of
+// the agent: the engine makes each /agent call, this script sends it and hands
+// the answer back, until the turn ends. --rejudge <results file> checks
 // saved replies again after the checks change, without calling the model. The scenarios and the checks
 // live in engine/examples/coach_eval.rs; this script only sends and collects.
-// Results are written to eval/results/<time>.json.
+// Results are written to eval/results/<time>.json, and each run adds a row to
+// eval/HISTORY.md.
 
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const CODE = process.env.NEXT_SET_CODE;
-const URL = process.env.COACH_URL;
+const AGENT = process.argv.includes('--agent');
+const URL = AGENT ? process.env.AGENT_URL : process.env.COACH_URL;
 // Must be one of the Worker's ALLOWED_ORIGINS; the local test address is.
 const ORIGIN = process.env.COACH_ORIGIN ?? 'http://localhost:8080';
 // Stays under the Worker's limit of model requests a minute from one address
-// (10 before /agent was added, 60 after).
+// (10 before /agent was added, 60 after): a pause between /coach runs, and a
+// gap between the starts of /agent calls.
 const PAUSE_MS = Number(process.env.COACH_PAUSE_MS ?? 7000);
+const GAP_MS = Number(process.env.AGENT_GAP_MS ?? 1100);
+// The app will give each /agent call this long.
+const CALL_MS = 25_000;
 
 const rejudge = process.argv.includes('--rejudge');
 if (!rejudge && (!CODE || !URL)) {
-  console.error('Set NEXT_SET_CODE (your access code) and COACH_URL (your Worker address ending in /coach).');
+  console.error(
+    AGENT
+      ? 'Set NEXT_SET_CODE (your access code) and AGENT_URL (your Worker address ending in /agent).'
+      : 'Set NEXT_SET_CODE (your access code) and COACH_URL (your Worker address ending in /coach).',
+  );
   process.exit(2);
 }
 
@@ -47,13 +60,13 @@ if (only && names.length !== only.length) {
   process.exit(2);
 }
 
+const headers = { 'Content-Type': 'application/json', 'X-Coach-Code': CODE, Origin: ORIGIN };
+const seconds = (ms) => Math.round(ms / 100) / 10;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
 /** Sends one request and returns the whole streamed reply. */
 async function ask(body) {
-  const res = await fetch(URL, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'X-Coach-Code': CODE, Origin: ORIGIN },
-    body,
-  });
+  const res = await fetch(URL, { method: 'POST', headers, body });
   if (!res.ok) throw new Error(`coach answered ${res.status}: ${await res.text()}`);
   const text = await res.text();
   let reply = '';
@@ -69,38 +82,85 @@ async function ask(body) {
   return reply;
 }
 
+let lastCall = -Infinity;
+/**
+ * One turn of the agent. Returns the outcome, each /agent request (step,
+ * seconds, usage or error), and the turn's time: the calls' time, as the
+ * athlete would wait it, without the gaps this script adds.
+ */
+async function turn(name) {
+  const requests = [];
+  let waited = 0;
+  let out = JSON.parse(run(['agent', 'start', name]));
+  while (out.call) {
+    await sleep(lastCall + GAP_MS - performance.now());
+    lastCall = performance.now();
+    const answer = { state: out.state };
+    const request = { step: out.call.step };
+    try {
+      const res = await fetch(URL, { method: 'POST', headers, body: JSON.stringify(out.call.body), signal: AbortSignal.timeout(CALL_MS) });
+      const text = await res.text();
+      if (!res.ok) throw new Error(`/agent answered ${res.status}: ${text}`);
+      answer.response = JSON.parse(text);
+      request.usage = answer.response.usage ?? null;
+    } catch (e) {
+      answer.error = e.name === 'TimeoutError' ? `no answer in ${CALL_MS / 1000} s` : e.message;
+      request.error = answer.error;
+    }
+    const ms = performance.now() - lastCall;
+    waited += ms;
+    request.seconds = seconds(ms);
+    requests.push(request);
+    answer.elapsed_ms = Math.round(waited);
+    out = JSON.parse(run(['agent', 'resume', name], JSON.stringify(answer)));
+  }
+  return { outcome: out.outcome, requests, seconds: seconds(waited) };
+}
+
+/** One line per run, then its failed checks. */
+function show(result, label) {
+  const about = result.requests ? `  (${result.calls} calls, ${result.seconds} s)` : '';
+  console.log(`${result.pass ? 'PASS' : 'FAIL'}  ${label}${about}${result.error ? `  error: ${result.error}` : ''}`);
+  for (const c of result.checks.filter((c) => !c.ok)) console.log(`        - ${c.name} (${c.detail})`);
+}
+
 if (rejudge) {
-  const { readFileSync } = await import('node:fs');
   const saved = JSON.parse(readFileSync(arg('--rejudge'), 'utf8'));
   const judged = [];
-  for (const old of saved.filter((r) => r.raw !== undefined)) {
-    const r = JSON.parse(run(['judge', old.scenario], old.raw));
+  for (const old of saved) {
+    let r;
+    if (old.outcome) r = { ...JSON.parse(run(['agent', 'judge', old.scenario], JSON.stringify(old.outcome))), requests: old.requests };
+    else if (old.raw !== undefined) r = JSON.parse(run(['judge', old.scenario], old.raw));
+    else continue;
+    if (old.seconds !== undefined) r.seconds = old.seconds;
     judged.push(r);
-    console.log(`${r.pass ? 'PASS' : 'FAIL'}  ${r.scenario}`);
-    for (const c of r.checks.filter((c) => !c.ok)) console.log(`        - ${c.name} (${c.detail})`);
+    show(r, r.scenario);
   }
   console.log(`\n${run(['summary'], JSON.stringify(judged)).trimEnd()}`);
   process.exit(0);
 }
 
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const results = [];
 let first = true;
 for (const name of names) {
   for (let i = 0; i < repeat; i++) {
-    if (!first) await sleep(PAUSE_MS);
+    if (!AGENT && !first) await sleep(PAUSE_MS);
     first = false;
     let result;
     try {
-      const raw = await ask(run(['request', name]));
-      result = { ...JSON.parse(run(['judge', name], raw)), raw };
+      if (AGENT) {
+        const t = await turn(name);
+        result = { ...JSON.parse(run(['agent', 'judge', name], JSON.stringify(t.outcome))), ...t };
+      } else {
+        const start = performance.now();
+        const raw = await ask(run(['request', name]));
+        result = { ...JSON.parse(run(['judge', name], raw)), raw, seconds: seconds(performance.now() - start) };
+      }
     } catch (e) {
       result = { scenario: name, pass: false, error: e.message, checks: [] };
     }
     results.push(result);
-    const failed = result.checks.filter((c) => !c.ok).map((c) => `${c.name} (${c.detail})`);
-    console.log(`${result.pass ? 'PASS' : 'FAIL'}  ${name}${repeat > 1 ? ` #${i + 1}` : ''}${result.error ? `  error: ${result.error}` : ''}`);
-    for (const f of failed) console.log(`        - ${f}`);
+    show(result, `${name}${repeat > 1 ? ` #${i + 1}` : ''}`);
   }
 }
 
@@ -110,4 +170,23 @@ const file = join(dir, `${new Date().toISOString().replaceAll(':', '-')}.json`);
 writeFileSync(file, JSON.stringify(results, null, 2));
 console.log(`\n${run(['summary'], JSON.stringify(results)).trimEnd()}`);
 console.log(`Replies and checks: ${file}`);
+
+// A row for eval/HISTORY.md: the commit ends in + when tracked files have
+// changes, and the model is the one worker/wrangler.toml sets.
+const git = (...args) => execFileSync('git', args, { cwd: ROOT, encoding: 'utf8' });
+let commit = git('rev-parse', '--short', 'HEAD').trim();
+try {
+  git('diff', '--quiet', 'HEAD', '--', '.', ':(exclude)eval/HISTORY.md');
+} catch {
+  commit += '+';
+}
+const toml = readFileSync(join(ROOT, 'worker', 'wrangler.toml'), 'utf8');
+const setting = (key) => toml.match(new RegExp(`^${key} = "([^"]+)"`, 'm'))?.[1];
+const model = (AGENT && setting('AGENT_MODEL')) || setting('MODEL') || '?';
+const row = run(
+  ['history', new Date().toISOString().slice(0, 10), commit, AGENT ? '/agent' : '/coach', model, relative(ROOT, file)],
+  JSON.stringify(results),
+).trim();
+appendFileSync(join(ROOT, 'eval', 'HISTORY.md'), `${row}\n`);
+console.log(`Added to eval/HISTORY.md: ${row}`);
 process.exitCode = results.every((r) => r.pass) ? 0 : 1;
