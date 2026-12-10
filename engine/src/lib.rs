@@ -14,5 +14,6 @@ pub mod log;
 pub mod memory;
 pub mod program;
 pub mod progression;
+pub mod testkit;
 pub mod volume;
 pub mod warmup;
