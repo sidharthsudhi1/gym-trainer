@@ -118,6 +118,11 @@ test('each intent has its specialist, and changes go through propose_change', ()
   assert.match(SPECIALISTS.change, /Describe only what it returned/);
   assert.match(SPECIALISTS.change, /put the number of sessions the athlete can still do this week in days/);
   assert.match(SPECIALISTS.change, /never say which planned sessions stay or go/);
+  // "One extra session, five in total" with one done is days 4; the model sent 5 (changes 3 and 4).
+  assert.match(
+    SPECIALISTS.change,
+    /^- If the athlete gives a total for the week, days is that total minus the sessions done\. propose_change's result ends with the week's total: if it isn't what they asked for, call propose_change again with the right days\.$/m,
+  );
   assert.match(SPECIALISTS.change, /Only the athlete can apply a change, by tapping Apply/);
   assert.match(SPECIALISTS.change, /call propose_change for it again, so its card shows with your reply/);
   assert.match(SPECIALISTS.checkin, /propose_change/);
@@ -128,6 +133,8 @@ test('each intent has its specialist, and changes go through propose_change', ()
   assert.match(SPECIALISTS.checkin, /\(a swap of the exercise that hurts, or a plan change with spare\), and say they can skip it if it is better now/);
   assert.match(SPECIALISTS.checkin, /^- Otherwise, if one change to the plan would help most/m);
   assert.match(SPECIALISTS.review, /Do not propose plan changes/);
+  // Reviews written in three headed parts ran to 160–185 words, over L1's 150.
+  assert.match(SPECIALISTS.review, /^- At most 120 words, with no heading lines such as "What went well": say each part in a sentence or two\.$/m);
   assert.match(SPECIALISTS.chat, /at most 40 words/);
 });
 

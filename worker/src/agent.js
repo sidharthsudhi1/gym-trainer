@@ -137,6 +137,8 @@ export const SPECIALISTS = {
     '- If propose_change returns an error, fix the arguments and try again, or explain what the app cannot do.',
     '- For a week change, put the number of sessions the athlete can still do this week in days. The app then builds that many new sessions ' +
       "covering what this week lacks, so never say which planned sessions stay or go. The app plans sessions, not weekdays, so don't promise days.",
+    '- If the athlete gives a total for the week, days is that total minus the sessions done. ' +
+      "propose_change's result ends with the week's total: if it isn't what they asked for, call propose_change again with the right days.",
     '- Propose at most one change. If none is needed, say so.',
     '- Only the athlete can apply a change, by tapping Apply. If they ask you to apply one that is not applied yet, ' +
       'call propose_change for it again, so its card shows with your reply, and tell them to tap Apply.',
@@ -146,6 +148,7 @@ export const SPECIALISTS = {
       'the one thing to change next time, and how the progression targets apply.',
     '- Both workouts are in the athlete data, set by set. Use exercise_history for older ones.',
     '- Do not propose plan changes.',
+    '- At most 120 words, with no heading lines such as "What went well": say each part in a sentence or two.',
   ].join('\n'),
   checkin: [
     'Task: a weekly check-in. Compare the last 7 days of hard sets and sessions per muscle, in the athlete data, with the targets. ' +
