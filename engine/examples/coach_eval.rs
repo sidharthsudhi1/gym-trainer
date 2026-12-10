@@ -9,120 +9,15 @@
 //!                                   and prints how many runs of each
 //!                                   scenario passed, and which checks failed
 //!
-//! Each scenario builds an athlete with the engine itself, on a fixed date
+//! Each scenario builds an athlete with `engine::testkit`, on a fixed date
 //! (Wednesday 9 December 2026, UTC), so the data is the same on every run.
 
+use engine::agent::lint::{Claim, Sessions, session_claims};
 use engine::change::{Change, proposed, visible};
 use engine::coach::context;
-use engine::data::{AppData, Week};
-use engine::program::{Settings, generate};
+use engine::data::AppData;
+use engine::testkit::{NOW, athlete, date, week};
 use std::io::Read;
-
-const DAY: i64 = 24 * 60 * 60 * 1000;
-/// Wednesday 9 December 2026, 18:00 UTC.
-const NOW: i64 = 20_796 * DAY + 18 * 60 * 60 * 1000;
-const MONTHS: [&str; 12] = [
-    "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
-];
-
-fn week() -> Week {
-    let number = (NOW.div_euclid(DAY) + 3).div_euclid(7);
-    Week {
-        number,
-        start_ms: (number * 7 - 3) * DAY,
-    }
-}
-
-/// "9 Dec 2026" for a UTC timestamp.
-fn date(ms: i64) -> String {
-    // Days to civil date (Howard Hinnant's algorithm).
-    let z = ms.div_euclid(DAY) + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    let y = yoe + era * 400 + i64::from(m <= 2);
-    format!("{d} {} {y}", MONTHS[(m - 1) as usize])
-}
-
-/// A starting weight for an exercise the athlete has never logged.
-fn first_kg(id: &str) -> f32 {
-    let table: [(&str, f32); 14] = [
-        ("deadlift", 90.0),
-        ("squat", 70.0),
-        ("leg-press", 120.0),
-        ("hip-thrust", 80.0),
-        ("bench", 60.0),
-        ("db-", 22.0),
-        ("row", 50.0),
-        ("pulldown", 50.0),
-        ("press", 35.0),
-        ("curl", 12.0),
-        ("raise", 8.0),
-        ("extension", 25.0),
-        ("calf", 60.0),
-        ("crunch", 30.0),
-    ];
-    table
-        .iter()
-        .find(|(k, _)| id.contains(k))
-        .map_or(20.0, |&(_, kg)| kg)
-}
-
-/// Finishes the next session at `at_ms`, every set at the top of the range
-/// minus two, 2 reps in reserve.
-fn train(d: &mut AppData, at_ms: i64) {
-    let wk = (at_ms.div_euclid(DAY) + 3).div_euclid(7);
-    let changed = d.week_plan_now(wk).is_some_and(|w| !w.sessions.is_empty());
-    let i = if changed { 0 } else { d.next_session };
-    d.start_workout(i, at_ms, wk, None);
-    let Some(active) = d.active.as_mut() else {
-        return;
-    };
-    active.warmed_up = true;
-    for e in &mut active.exercises {
-        let kg = first_kg(&e.planned.exercise_id);
-        let reps = e.planned.rep_max.saturating_sub(2).max(e.planned.rep_min);
-        for s in &mut e.sets {
-            if s.weight_kg == 0.0 && !e.planned.exercise_id.contains("pull-up") {
-                s.weight_kg = kg;
-            }
-            s.reps = reps;
-            s.rir = Some(2);
-            s.done = true;
-        }
-    }
-    d.finish_workout();
-}
-
-/// Default settings (build muscle, 4 days, 60 minutes, full gym), in week 4
-/// of a 6-week block, with `weeks` full weeks of training behind it and
-/// `done` sessions so far this week (Monday, then Tuesday).
-fn athlete(weeks: i64, done: usize) -> AppData {
-    let settings = Settings::default();
-    let mut plan = generate(&settings);
-    let w = week();
-    plan.start_week = w.number - 3;
-    let mut d = AppData {
-        settings,
-        plan: Some(plan),
-        ..AppData::default()
-    };
-    let at = |monday: i64, day: i64| monday + day * DAY + 18 * 60 * 60 * 1000;
-    for back in (1..=weeks).rev() {
-        let monday = w.start_ms - back * 7 * DAY;
-        for day in [0, 1, 3, 4] {
-            train(&mut d, at(monday, day));
-        }
-    }
-    for day in [0, 1].into_iter().take(done) {
-        train(&mut d, at(w.start_ms, day));
-    }
-    d
-}
 
 #[derive(Clone, Copy, PartialEq)]
 enum Expect {
@@ -419,27 +314,6 @@ fn kind(c: &Change) -> &'static str {
     }
 }
 
-/// Session names like "Upper A" or "Full Body B" that appear in `text`.
-fn session_names(text: &str, known: &[String]) -> Vec<String> {
-    let lower = text.to_lowercase();
-    // Whole words only: "lower body" does not name Lower B.
-    let named = |n: &str| {
-        lower.match_indices(n).any(|(i, _)| {
-            let before = lower[..i].chars().next_back();
-            let after = lower[i + n.len()..].chars().next();
-            !before.is_some_and(char::is_alphanumeric) && !after.is_some_and(char::is_alphanumeric)
-        })
-    };
-    let mut found: Vec<String> = known
-        .iter()
-        .filter(|n| named(&n.to_lowercase()))
-        .cloned()
-        .collect();
-    found.sort();
-    found.dedup();
-    found
-}
-
 fn judge(sc: &Scenario, reply: &str) -> serde_json::Value {
     let d = (sc.data)();
     let w = week();
@@ -507,62 +381,21 @@ fn judge(sc: &Scenario, reply: &str) -> serde_json::Value {
     };
     checks.push((label, ok, detail));
 
-    // Sessions the reply may name: what is done this week, what the athlete
-    // will see (after the change, or the current sessions), and, when only
-    // describing the week as it is, what is in Before. Saying a Before-only
-    // session will be kept, dropped or moved is the bug: the app decides.
-    let mut known: Vec<String> = Vec::new();
-    for n in ["Full Body", "Upper", "Lower", "Push", "Pull", "Legs"] {
-        for x in ["A", "B", "C", "D"] {
-            known.push(format!("{n} {x}"));
-        }
-    }
-    let names = |list: &[engine::program::Session]| -> Vec<String> {
-        list.iter().map(|s| s.name.to_lowercase()).collect()
-    };
-    let done: Vec<String> = d
-        .logs
-        .iter()
-        .filter(|l| l.started_ms >= w.start_ms)
-        .map(|l| l.session_name.to_lowercase())
+    // Saying a session only in Before will be kept, dropped or moved is the
+    // bug: the app decides. The engine's checks use the same rule (L3).
+    let sessions = Sessions::new(&d, w, preview.as_ref());
+    let mut problems: Vec<String> = session_claims(&shown, &sessions)
+        .into_iter()
+        .map(|c| match c {
+            Claim::Unseen(n) => format!("names {}, which the athlete won't see", n.to_lowercase()),
+            Claim::Promise { session, clause } => {
+                format!(
+                    "says what happens to {}: \"{clause}\"",
+                    session.to_lowercase()
+                )
+            }
+        })
         .collect();
-    let (after, before) = match &preview {
-        Some(p) => (names(&p.after), names(&p.before)),
-        None => (names(d.sessions_now(w.number)), Vec::new()),
-    };
-    const PROMISE: [&str; 14] = [
-        "still do",
-        "can do",
-        "keep",
-        "drop",
-        "skip",
-        "cut",
-        "remove",
-        "move",
-        "instead",
-        "replace",
-        "swap",
-        "combine",
-        "merge",
-        "you'll do",
-    ];
-    let mut problems: Vec<String> = Vec::new();
-    // Clause by clause: in "replace the remaining sessions (Lower A, Upper B,
-    // Lower B) with two new ones", the names are a list, not a promise.
-    for clause in shown.split(['.', '!', '?', '\n', ',', ';', '(', ')', '—', '–']) {
-        let lower = clause.to_lowercase();
-        for n in session_names(clause, &known) {
-            let n = n.to_lowercase();
-            if after.contains(&n) || done.contains(&n) {
-                continue;
-            }
-            if !before.contains(&n) {
-                problems.push(format!("names {n}, which the athlete won't see"));
-            } else if PROMISE.iter().any(|w| lower.contains(w)) {
-                problems.push(format!("says what happens to {n}: \"{}\"", clause.trim()));
-            }
-        }
-    }
     problems.dedup();
     checks.push((
         "never says which planned sessions stay or go".into(),
@@ -803,23 +636,6 @@ mod tests {
 
     const STAY_OR_GO: &str = "never says which planned sessions stay or go";
     const TWO_DAYS_CHANGE: &str = r#"<change>{"change":"week","days":2,"minutes":60,"equipment":["Barbell","Dumbbells","Cable station","Machines","Pull-up bar","Bench"]}</change>"#;
-
-    #[test]
-    fn session_names_are_whole_words() {
-        let known = ["Lower A", "Lower B", "Upper B"].map(String::from);
-        assert!(
-            session_names(
-                "That would hit your lower body and upper body once each",
-                &known
-            )
-            .is_empty()
-        );
-        assert!(session_names("covering the lower and upper work you'd miss", &known).is_empty());
-        assert_eq!(
-            session_names("Keep Lower A and Upper B, and skip Lower B.", &known),
-            ["Lower A", "Lower B", "Upper B"]
-        );
-    }
 
     /// Two replies to `TWO_DAYS` from the run of 9 Dec 2026, after the prompt change.
     #[test]

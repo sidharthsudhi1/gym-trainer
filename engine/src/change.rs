@@ -90,6 +90,147 @@ impl Change {
     pub fn this_week_only(&self) -> bool {
         matches!(self, Change::Week(_) | Change::Deload | Change::NewBlock)
     }
+
+    /// The JSON `parse` reads, with only the fields that are set.
+    pub fn to_json(&self) -> String {
+        let mut m = serde_json::Map::new();
+        let mut put = |key: &str, value: serde_json::Value| {
+            m.insert(key.into(), value);
+        };
+        match self {
+            Change::Week(t) | Change::Plan(t) => {
+                let kind = if matches!(self, Change::Week(_)) {
+                    "week"
+                } else {
+                    "plan"
+                };
+                put("change", kind.into());
+                if let Some(v) = t.days {
+                    put("days", v.into());
+                }
+                if let Some(v) = t.minutes {
+                    put("minutes", v.into());
+                }
+                if let Some(g) = t.goal {
+                    let goal = match g {
+                        Goal::Hypertrophy => "muscle",
+                        Goal::Strength => "strength",
+                    };
+                    put("goal", goal.into());
+                }
+                if let Some(v) = t.weekly_sets {
+                    put("weekly_sets", v.into());
+                }
+                if let Some(v) = &t.equipment {
+                    put(
+                        "equipment",
+                        v.iter().map(|e| e.name()).collect::<Vec<_>>().into(),
+                    );
+                }
+                if let Some(v) = &t.focus {
+                    put(
+                        "focus",
+                        v.iter().map(|e| e.name()).collect::<Vec<_>>().into(),
+                    );
+                }
+                if let Some(v) = &t.spare {
+                    put(
+                        "spare",
+                        v.iter().map(|e| e.name()).collect::<Vec<_>>().into(),
+                    );
+                }
+                if let Some(v) = t.block_weeks {
+                    put("block_weeks", v.into());
+                }
+            }
+            Change::Swap { from, to } => {
+                put("change", "swap".into());
+                put("from", exercise_name(from).into());
+                if let Some(to) = to {
+                    put("to", exercise_name(to).into());
+                }
+            }
+            Change::Deload => put("change", "deload".into()),
+            Change::NewBlock => put("change", "new block".into()),
+        }
+        serde_json::Value::Object(m).to_string()
+    }
+
+    /// What the change does in a few words, from the change alone, so it
+    /// can't fail on today's data: "this week: 2 more sessions".
+    pub fn describe(&self) -> String {
+        let said = |what: &str, t: &Tweak, week: bool, otherwise: &str| {
+            let words = tweak_words(t, week);
+            if words.is_empty() {
+                otherwise.to_string()
+            } else {
+                format!("{what}: {}", words.join("; "))
+            }
+        };
+        match self {
+            Change::Week(t) => said("this week", t, true, "this week as planned"),
+            Change::Plan(t) => said("the plan", t, false, "the plan as it is"),
+            Change::Swap { from, to } => format!(
+                "swap {} for {}",
+                exercise_name(from),
+                to.map_or("an alternative", exercise_name)
+            ),
+            Change::Deload => "a deload this week".into(),
+            Change::NewBlock => "a new block".into(),
+        }
+    }
+}
+
+/// The catalog name for an exercise id, or the id when it isn't there.
+fn exercise_name(id: &'static str) -> &'static str {
+    exercise(id).map_or(id, |e| e.name)
+}
+
+/// A tweak's settings in words, in the order `differences` uses. For this
+/// week, `days` is the number of sessions left.
+fn tweak_words(t: &Tweak, this_week: bool) -> Vec<String> {
+    let mut out = Vec::new();
+    if let Some(n) = t.days {
+        out.push(match (this_week, n) {
+            (true, 1) => "1 more session".to_string(),
+            (true, n) => format!("{n} more sessions"),
+            (false, n) => format!("{n} days a week"),
+        });
+    }
+    if let Some(m) = t.minutes {
+        out.push(format!("{m}-minute sessions"));
+    }
+    if let Some(g) = t.goal {
+        out.push(format!("goal {}", goal_name(g)));
+    }
+    if let Some(n) = t.weekly_sets {
+        out.push(format!("{n} sets per muscle a week"));
+    }
+    if let Some(v) = &t.equipment {
+        out.push(if v.is_empty() {
+            "bodyweight only".to_string()
+        } else {
+            format!("equipment: {}", list(v, Equipment::name))
+        });
+    }
+    if let Some(v) = &t.focus {
+        out.push(if v.is_empty() {
+            "no focus muscles".to_string()
+        } else {
+            format!("focus: {}", list(v, Muscle::name))
+        });
+    }
+    if let Some(v) = &t.spare {
+        out.push(if v.is_empty() {
+            "no joints spared".to_string()
+        } else {
+            format!("sparing: {}", list(v, Joint::name))
+        });
+    }
+    if let Some(n) = t.block_weeks {
+        out.push(format!("{n}-week blocks"));
+    }
+    out
 }
 
 /// The reply to show: without the change, and while a reply streams in,
@@ -173,7 +314,7 @@ fn named<T: Copy>(
     Ok(Some(out))
 }
 
-fn find_exercise(name: &str) -> Result<&'static Exercise, String> {
+pub(crate) fn find_exercise(name: &str) -> Result<&'static Exercise, String> {
     exercise(name)
         .or_else(|| {
             crate::catalog::CATALOG
@@ -437,6 +578,15 @@ impl AppData {
         }
     }
 
+    /// Exercises that can stand in for `from`: the same movement, suiting
+    /// the equipment and the joints to spare.
+    pub(crate) fn swap_options(&self, from: &str) -> Vec<&'static Exercise> {
+        alternatives(from, &self.settings.equipment)
+            .into_iter()
+            .filter(|e| self.settings.allows(e))
+            .collect()
+    }
+
     fn swap_target(
         &self,
         from: &'static str,
@@ -452,11 +602,7 @@ impl AppData {
         if !in_plan {
             return Err(format!("{} isn't in your plan", name(from)));
         }
-        let fits: Vec<&'static str> = alternatives(from, &self.settings.equipment)
-            .into_iter()
-            .filter(|e| self.settings.allows(e))
-            .map(|e| e.id)
-            .collect();
+        let fits: Vec<&'static str> = self.swap_options(from).into_iter().map(|e| e.id).collect();
         match to {
             Some(to) if fits.contains(&to) => Ok(to),
             Some(to) => Err(format!(
@@ -1009,5 +1155,127 @@ mod tests {
             warmed_up: false,
         });
         assert_eq!(d.left_this_week(WEEK).len(), 4);
+    }
+
+    /// Every kind of change, with every field `parse` reads.
+    fn every_change() -> Vec<Change> {
+        let full = Tweak {
+            days: Some(3),
+            minutes: Some(45),
+            goal: Some(Goal::Strength),
+            weekly_sets: Some(12),
+            equipment: Some(Equipment::ALL.to_vec()),
+            focus: Some(Muscle::ALL.to_vec()),
+            spare: Some(Joint::ALL.to_vec()),
+            block_weeks: None,
+        };
+        vec![
+            Change::Week(full.clone()),
+            Change::Week(Tweak::default()),
+            Change::Week(Tweak {
+                days: Some(1),
+                equipment: Some(vec![]),
+                focus: Some(vec![]),
+                spare: Some(vec![]),
+                ..Tweak::default()
+            }),
+            Change::Plan(Tweak {
+                goal: Some(Goal::Hypertrophy),
+                block_weeks: Some(6),
+                ..full
+            }),
+            Change::Plan(Tweak::default()),
+            Change::Swap {
+                from: "back-squat",
+                to: Some("leg-press"),
+            },
+            Change::Swap {
+                from: "back-squat",
+                to: None,
+            },
+            Change::Deload,
+            Change::NewBlock,
+        ]
+    }
+
+    #[test]
+    fn to_json_reads_back_as_the_same_change() {
+        for c in every_change() {
+            let json = c.to_json();
+            assert_eq!(parse(&json), Ok(c.clone()), "{json}");
+            // As the app stores it: the reply, then the change on its own line.
+            let stored = format!("Have a look.\n<change>{json}</change>");
+            assert_eq!(proposed(&stored), Some(Ok(c)), "{stored}");
+        }
+    }
+
+    #[test]
+    fn to_json_names_every_exercise_so_that_it_reads_back() {
+        for e in crate::catalog::CATALOG {
+            let c = Change::Swap {
+                from: e.id,
+                to: Some(e.id),
+            };
+            assert_eq!(parse(&c.to_json()), Ok(c.clone()), "{}", e.name);
+        }
+    }
+
+    #[test]
+    fn describe_says_what_a_change_does_without_the_athletes_data() {
+        let week = |t: Tweak| Change::Week(t);
+        let none = Tweak::default();
+        let cases = [
+            (
+                week(Tweak {
+                    days: Some(2),
+                    ..Tweak::default()
+                }),
+                "this week: 2 more sessions",
+            ),
+            (
+                week(Tweak {
+                    days: Some(1),
+                    minutes: Some(45),
+                    equipment: Some(vec![Equipment::Dumbbell, Equipment::Bench]),
+                    spare: Some(vec![Joint::Knees]),
+                    ..Tweak::default()
+                }),
+                "this week: 1 more session; 45-minute sessions; equipment: Dumbbells, Bench; sparing: Knees",
+            ),
+            (week(none.clone()), "this week as planned"),
+            (
+                Change::Plan(Tweak {
+                    days: Some(3),
+                    goal: Some(Goal::Strength),
+                    weekly_sets: Some(12),
+                    equipment: Some(vec![]),
+                    focus: Some(vec![Muscle::Chest]),
+                    spare: Some(vec![]),
+                    block_weeks: Some(5),
+                    ..Tweak::default()
+                }),
+                "the plan: 3 days a week; goal get stronger; 12 sets per muscle a week; bodyweight only; focus: Chest; no joints spared; 5-week blocks",
+            ),
+            (Change::Plan(none), "the plan as it is"),
+            (
+                Change::Swap {
+                    from: "back-squat",
+                    to: Some("leg-press"),
+                },
+                "swap Back Squat for Leg Press",
+            ),
+            (
+                Change::Swap {
+                    from: "back-squat",
+                    to: None,
+                },
+                "swap Back Squat for an alternative",
+            ),
+            (Change::Deload, "a deload this week"),
+            (Change::NewBlock, "a new block"),
+        ];
+        for (c, words) in cases {
+            assert_eq!(c.describe(), words);
+        }
     }
 }

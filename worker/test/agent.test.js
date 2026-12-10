@@ -194,9 +194,10 @@ test('a final round turns the tools off but still lists them', () => {
 test('a revision passes the problems on as the reviewer, not the athlete', () => {
   const up = buildUpstream(revise, { MODEL });
   assert.deepEqual(up.messages.slice(1, -1), revise.messages);
+  assert.equal(revise.revise.length, 2);
   assert.deepEqual(up.messages.at(-1), {
     role: 'user',
-    content: `[Reviewer, not the athlete] Rewrite your last reply to fix these problems:\n- ${revise.revise[0]}`,
+    content: `[Reviewer, not the athlete] Rewrite your last reply to fix these problems:\n- ${revise.revise[0]}\n- ${revise.revise[1]}`,
   });
   assert.equal(up.tool_choice, 'auto');
 });

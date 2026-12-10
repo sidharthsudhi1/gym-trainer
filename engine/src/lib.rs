@@ -2,6 +2,7 @@
 //! generator, volume accounting, workout log and stored data.
 //! Pure Rust with no browser code, so `cargo test -p engine` runs natively.
 
+pub mod agent;
 pub mod block;
 pub mod body;
 pub mod catalog;
@@ -14,5 +15,6 @@ pub mod log;
 pub mod memory;
 pub mod program;
 pub mod progression;
+pub mod testkit;
 pub mod volume;
 pub mod warmup;

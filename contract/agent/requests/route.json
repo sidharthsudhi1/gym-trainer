@@ -1,18 +1,18 @@
 {
-  "step": "route",
   "context": "",
   "messages": [
     {
-      "role": "user",
-      "content": "I feel beaten up and my sleep is bad this week."
+      "content": "I feel beaten up and my sleep is bad this week.",
+      "role": "user"
     },
     {
-      "role": "assistant",
-      "content": "Feeling beaten up and sleeping badly are signs that fatigue is building. You're in week 4 of 6, and week 6 is the planned deload. Do you want me to make this week the deload week?"
+      "content": "Feeling beaten up and sleeping badly are signs that fatigue is building. Taking the deload now would help you recover. Do you want me to make this week the deload week?",
+      "role": "assistant"
     },
     {
-      "role": "user",
-      "content": "Yes, do that."
+      "content": "Yes, do that.",
+      "role": "user"
     }
-  ]
+  ],
+  "step": "route"
 }

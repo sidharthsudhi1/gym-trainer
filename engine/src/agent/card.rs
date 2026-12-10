@@ -1,0 +1,372 @@
+//! The athlete card: the data every agent call sees. It stays short (about
+//! 6,000 characters for a typical athlete), since the tools give details on
+//! request. Notes carry the short ids (n1, n2…) that the note tools take.
+
+use super::Intent;
+use crate::change::{proposed, visible};
+use crate::coach::{RULES, body, header, last_7_days, name, workout_lines};
+use crate::data::{AppData, Week};
+use crate::log::fmt_kg;
+use crate::memory::Speaker;
+use crate::program::{PlannedExercise, fmt_rest};
+use crate::progression::{Step, next_target};
+use std::fmt::Write;
+
+/// Chat messages the coach sees before the athlete's new one.
+pub const HISTORY: usize = 10;
+
+/// "- Bench Press: 3×6–10, RIR 1–3, rest 2:00 [next: 62.5 kg × 8]". The
+/// reason for the target comes from `exercise_history`.
+pub(super) fn exercise_line(pe: &PlannedExercise, d: &AppData) -> String {
+    let t = next_target(pe, &d.logs);
+    let next = match t.step {
+        Step::Start => "first time".to_string(),
+        _ if t.weight_kg <= 0.0 => format!("{} reps", t.reps),
+        _ => format!("{} kg × {}", fmt_kg(t.weight_kg), t.reps),
+    };
+    format!(
+        "- {}: {}×{}–{}, RIR {}–{}, rest {} [next: {next}]",
+        name(&pe.exercise_id),
+        pe.sets,
+        pe.rep_min,
+        pe.rep_max,
+        pe.rir_min,
+        pe.rir_max,
+        fmt_rest(pe.rest_s)
+    )
+}
+
+/// This week's sessions done and left, in one line.
+pub(super) fn week_line(d: &AppData, week: Week, date: &dyn Fn(i64) -> String) -> String {
+    let done: Vec<String> = d
+        .logs
+        .iter()
+        .filter(|w| w.started_ms >= week.start_ms)
+        .map(|w| format!("{} ({})", w.session_name, date(w.started_ms)))
+        .collect();
+    let left: Vec<String> = d.left_this_week(week).into_iter().map(|s| s.name).collect();
+    let changed = if d.week_plan_now(week.number).is_some() {
+        " (changed for this week only)"
+    } else {
+        ""
+    };
+    let or = |list: Vec<String>, none: &str| {
+        if list.is_empty() {
+            none.to_string()
+        } else {
+            list.join(", ")
+        }
+    };
+    format!(
+        "This week, since Monday{changed}: done {}; left {}.",
+        or(done, "nothing yet"),
+        or(left, "nothing")
+    )
+}
+
+/// The last workout, and the time before of the same session, set by set.
+fn last_two(out: &mut String, d: &AppData, date: &dyn Fn(i64) -> String) {
+    let Some(last) = d.logs.last() else {
+        out.push_str("\n## Last workout\nNo workouts logged yet.\n");
+        return;
+    };
+    out.push_str("\n## Last workout\n");
+    workout_lines(out, last, date);
+    let before = d
+        .logs
+        .iter()
+        .rev()
+        .skip(1)
+        .find(|w| w.session_name == last.session_name);
+    if let Some(before) = before {
+        out.push_str("\n## The time before, same session\n");
+        workout_lines(out, before, date);
+    }
+}
+
+/// The athlete card for one intent. `week` is this local week, and `date`
+/// formats a timestamp in local time.
+pub fn card(
+    d: &AppData,
+    intent: Intent,
+    now_ms: i64,
+    week: Week,
+    date: &dyn Fn(i64) -> String,
+) -> String {
+    let mut out = String::new();
+    header(&mut out, d, now_ms, week, date);
+    let notes = d.coach.note_aliases();
+    if !notes.is_empty() {
+        out.push_str("\n## Notes from earlier chats (id, lasting fact, date last updated)\n");
+        for (alias, n) in notes {
+            let _ = writeln!(out, "- [{alias}] {} ({})", n.text, date(n.updated_ms));
+        }
+    }
+    let _ = writeln!(out, "\n## Rules the app follows\n{RULES}");
+    match &d.plan {
+        None => out.push_str("\n## Plan\nNo plan made yet.\n"),
+        Some(plan) => {
+            out.push_str("\n## Plan (sets×reps, reps in reserve, rest, next target)\n");
+            for (i, session) in plan.sessions.iter().enumerate() {
+                let next = if i == d.next_session {
+                    " (next up)"
+                } else {
+                    ""
+                };
+                let _ = writeln!(out, "{}{next}:", session.name);
+                for pe in &session.exercises {
+                    let _ = writeln!(out, "{}", exercise_line(pe, d));
+                }
+            }
+            for w in &plan.warnings {
+                let _ = writeln!(out, "Plan warning: {w}");
+            }
+            let _ = writeln!(out, "{}", week_line(d, week, date));
+        }
+    }
+    match intent {
+        Intent::Review => last_two(&mut out, d, date),
+        Intent::Checkin => {
+            last_7_days(&mut out, d, now_ms);
+            body(&mut out, d, date);
+        }
+        Intent::Ask | Intent::Change | Intent::Chat => {}
+    }
+    if let Some(active) = &d.active {
+        out.push_str("\n## Workout in progress\n");
+        workout_lines(&mut out, active, date);
+    }
+    out
+}
+
+/// The last `HISTORY` chat messages, oldest first. A coach message's change
+/// becomes words, such as "[Proposed: this week: 2 more sessions. Applied:
+/// no]", made from the change alone, since a fresh preview could fail on
+/// today's data.
+pub fn history(d: &AppData) -> Vec<(Speaker, String)> {
+    let chat = &d.coach.chat;
+    chat[chat.len().saturating_sub(HISTORY)..]
+        .iter()
+        .map(|m| {
+            let text = match (m.from, proposed(&m.text)) {
+                (Speaker::Coach, Some(change)) => {
+                    let said = match change {
+                        Ok(c) => format!(
+                            "[Proposed: {}. Applied: {}]",
+                            c.describe(),
+                            if d.coach.is_applied(&m.id) {
+                                "yes"
+                            } else {
+                                "no"
+                            }
+                        ),
+                        Err(_) => "[Proposed a change the app couldn't read]".to_string(),
+                    };
+                    let shown = visible(&m.text);
+                    if shown.is_empty() {
+                        said
+                    } else {
+                        format!("{shown}\n{said}")
+                    }
+                }
+                _ => m.text.clone(),
+            };
+            (m.from, text)
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::body::{BodyEntry, Measure};
+    use crate::change::{Change, Tweak};
+    use crate::coach::RULES;
+    use crate::memory::{ChatMessage, Note};
+    use crate::testkit::{NOW, athlete, date, week};
+
+    fn card_for(d: &AppData, intent: Intent) -> String {
+        card(d, intent, NOW, week(), &date)
+    }
+
+    fn with_note(mut d: AppData) -> AppData {
+        d.coach.notes.push(Note {
+            id: "k3x9".into(),
+            text: "Left knee sore on squats".into(),
+            updated_ms: NOW,
+            deleted: false,
+        });
+        d
+    }
+
+    #[test]
+    fn every_card_has_the_date_settings_notes_rules_plan_and_week() {
+        let d = with_note(athlete(3, 1));
+        for intent in Intent::ALL {
+            let c = card_for(&d, intent);
+            for part in [
+                "Today: 9 Dec 2026\n",
+                "Settings: goal build muscle; 4 days a week;",
+                "Training block: week 4 of 6; week 6 is the deload.\n",
+                "- [n1] Left knee sore on squats (9 Dec 2026)\n",
+                RULES,
+                "Lower A (next up):\n- Back Squat: 3×6–10, RIR 1–3, rest 2:00 [next: 70 kg × 9]\n",
+                "- Pull-Up: 2×6–10, RIR 1–3, rest 2:00 [next: 9 reps]\n",
+                "This week, since Monday: done Upper A (7 Dec 2026); left Lower A, Upper B, Lower B.\n",
+            ] {
+                assert!(c.contains(part), "{intent:?} card lacks {part:?}:\n{c}");
+            }
+        }
+    }
+
+    #[test]
+    fn cards_leave_workouts_swaps_and_trends_to_the_tools() {
+        let d = athlete(3, 1);
+        for intent in [Intent::Ask, Intent::Change, Intent::Chat] {
+            let c = card_for(&d, intent);
+            for gone in [
+                "## Last 7 days",
+                "## Recent workouts",
+                "## Swap options",
+                "## Estimated max",
+                "## Last workout",
+                "kg x 8",
+            ] {
+                assert!(!c.contains(gone), "{intent:?} card has {gone:?}:\n{c}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_week_line_says_what_is_done_and_left_and_when_the_week_changed() {
+        let c = card_for(&athlete(0, 0), Intent::Ask);
+        assert!(
+            c.contains("This week, since Monday: done nothing yet; left Upper A, Lower A, Upper B, Lower B.\n"),
+            "{c}"
+        );
+        let mut d = athlete(3, 1);
+        let two = Change::Week(Tweak {
+            days: Some(2),
+            ..Tweak::default()
+        });
+        d.apply_change(&two, week()).unwrap();
+        let c = card_for(&d, Intent::Ask);
+        assert!(
+            c.contains("This week, since Monday (changed for this week only): done Upper A (7 Dec 2026); left Full Body A, Full Body B.\n"),
+            "{c}"
+        );
+    }
+
+    #[test]
+    fn a_review_card_adds_the_last_workout_and_the_time_before_of_that_session() {
+        let c = card_for(&athlete(3, 2), Intent::Review);
+        let last = c
+            .find("## Last workout\n8 Dec 2026, Lower A:\n- Back Squat: 70 kg x 8 (2 in reserve),")
+            .unwrap_or_else(|| panic!("{c}"));
+        let before = c
+            .find("## The time before, same session\n1 Dec 2026, Lower A:\n- Back Squat:")
+            .unwrap_or_else(|| panic!("{c}"));
+        assert!(last < before);
+        assert!(!c.contains("## Last 7 days"));
+    }
+
+    #[test]
+    fn a_checkin_card_adds_the_last_7_days_and_any_body_measurements() {
+        let mut d = athlete(3, 1);
+        let c = card_for(&d, Intent::Checkin);
+        assert!(c.contains("## Last 7 days\n"), "{c}");
+        assert!(!c.contains("## Body"));
+        d.body.push(BodyEntry {
+            id: "b1".into(),
+            at_ms: NOW,
+            measure: Measure::Bodyweight,
+            value: 80.0,
+            deleted: false,
+        });
+        let c = card_for(&d, Intent::Checkin);
+        assert!(
+            c.contains("## Body, oldest first\n- Bodyweight: 80 kg (9 Dec 2026)"),
+            "{c}"
+        );
+        assert!(!card_for(&d, Intent::Ask).contains("## Body"));
+    }
+
+    #[test]
+    fn a_workout_in_progress_is_shown() {
+        let mut d = athlete(3, 1);
+        d.start_workout(d.next_session, NOW, week().number, None);
+        let c = card_for(&d, Intent::Ask);
+        assert!(
+            c.contains("## Workout in progress\n9 Dec 2026, Lower A:\n"),
+            "{c}"
+        );
+    }
+
+    #[test]
+    fn the_default_athletes_card_fits_in_6000_characters() {
+        let d = with_note(athlete(3, 1));
+        for intent in Intent::ALL {
+            let n = card_for(&d, intent).chars().count();
+            assert!(n <= 6_000, "{intent:?}: {n} characters");
+        }
+    }
+
+    #[test]
+    fn history_keeps_the_last_10_messages_and_puts_proposals_in_words() {
+        let mut d = athlete(3, 1);
+        let mut say = |id: &str, from: Speaker, text: &str| {
+            d.coach.add_message(ChatMessage {
+                id: id.into(),
+                at_ms: 0,
+                from,
+                text: text.into(),
+            })
+        };
+        for i in 0..10 {
+            say(&format!("a{i}"), Speaker::Athlete, &format!("q{i}"));
+        }
+        say(
+            "c1",
+            Speaker::Coach,
+            "Two sessions it is.\n<change>{\"change\":\"week\",\"days\":2}</change>",
+        );
+        say(
+            "c2",
+            Speaker::Coach,
+            "Try this.\n<change>{\"change\":\"swap\",\"from\":\"Back Squat\",\"to\":\"Leg Press\"}</change>",
+        );
+        say(
+            "c3",
+            Speaker::Coach,
+            "Hmm.\n<change>{\"change\":\"week\",\"days\":9}</change>",
+        );
+        say("c4", Speaker::Coach, "<change>deload</change>");
+        d.coach.mark_applied("c2");
+        let h = history(&d);
+        assert_eq!(h.len(), 10);
+        assert_eq!(h[0], (Speaker::Athlete, "q4".to_string()));
+        assert_eq!(
+            h[6..],
+            [
+                (
+                    Speaker::Coach,
+                    "Two sessions it is.\n[Proposed: this week: 2 more sessions. Applied: no]"
+                        .to_string()
+                ),
+                (
+                    Speaker::Coach,
+                    "Try this.\n[Proposed: swap Back Squat for Leg Press. Applied: yes]"
+                        .to_string()
+                ),
+                (
+                    Speaker::Coach,
+                    "Hmm.\n[Proposed a change the app couldn't read]".to_string()
+                ),
+                (
+                    Speaker::Coach,
+                    "[Proposed: a deload this week. Applied: no]".to_string()
+                ),
+            ]
+        );
+    }
+}
