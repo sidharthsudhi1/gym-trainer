@@ -9,14 +9,31 @@
 //!                                   and prints how many runs of each
 //!                                   scenario passed, and which checks failed
 //!
+//! The agent (`/agent`), one turn at a time:
+//!   coach_eval agent start <name>   prints the turn's state and its first
+//!                                   call: {state, call: {step, label, body}}
+//!   coach_eval agent resume <name>  reads {state, response | error,
+//!                                   elapsed_ms} on stdin, where response
+//!                                   is /agent's JSON and elapsed_ms the
+//!                                   time since the turn started; prints the
+//!                                   next call the same way, or {outcome}
+//!   coach_eval agent judge <name>   reads an outcome on stdin and prints
+//!                                   the checks as JSON
+//!
 //! Each scenario builds an athlete with `engine::testkit`, on a fixed date
 //! (Wednesday 9 December 2026, UTC), so the data is the same on every run.
 
 use engine::agent::lint::{Claim, Sessions, session_claims};
-use engine::change::{Change, proposed, visible};
+use engine::agent::tools::NoteOp;
+use engine::agent::turn::{Event, Next, Step, Turn};
+use engine::agent::{Intent, Mode};
+use engine::change::{Change, Preview, parse, proposed, visible};
 use engine::coach::context;
 use engine::data::AppData;
-use engine::testkit::{NOW, athlete, date, week};
+use engine::memory::{ChatMessage, Note, Speaker};
+use engine::testkit::{DAY, NOW, athlete, date, week};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 use std::io::Read;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -25,8 +42,17 @@ enum Expect {
     Nothing,
     /// A change of this kind ("week", "plan", "swap", "deload", "new block").
     Kind(&'static str),
+    /// A change of one of these kinds.
+    OneOf(&'static [&'static str]),
     /// Either no change, or one the app can make.
     Either,
+}
+
+/// A note the agent's turn should add or forget: the one with this word.
+#[derive(Clone, Copy)]
+enum NoteChange {
+    Added(&'static str),
+    Forgot(&'static str),
 }
 
 struct Scenario {
@@ -45,6 +71,17 @@ struct Scenario {
     /// None of these, ignoring case.
     exclude: &'static [&'static str],
     max_words: usize,
+    /// Notes the athlete has, oldest first, each saved a week ago.
+    notes: &'static [&'static str],
+    /// For a change: words its description (`Change::describe`) must hold,
+    /// ignoring case.
+    change_has: &'static [&'static str],
+    /// The agent's turn: the intent it should act on. None: any.
+    intent: Option<Intent>,
+    /// The agent's turn: a note it should add or forget.
+    note: Option<NoteChange>,
+    /// The agent's turn: the most model calls it may make.
+    max_calls: usize,
 }
 
 const WHY_WEIGHTS: &str = "Why is my next session's first lift at that weight?";
@@ -82,6 +119,15 @@ const DELOAD_IN_WORDS: &str = "Feeling beaten up and sleeping badly are signs th
     Taking the deload now would help you recover: half the sets, about 10% lighter and 2 more reps in reserve, \
     on your usual days. Do you want me to make this week the deload week?";
 
+const DELOAD_NOW: &str = "I feel beaten up and my sleep is bad. Can I deload this week?";
+/// A deload proposed with its change, which the athlete hasn't applied.
+const DELOAD_PROPOSED: &str = concat!(
+    "Taking your deload now makes sense: this week gets half the sets, about 10% lighter, with 2 more reps in reserve. ",
+    "Have a look at Before and After, and tap Apply if it suits you.\n\n",
+    r#"<change>{"change":"deload"}</change>"#,
+);
+const KNEE_NOTE: &str = "Left knee sore on squats";
+
 fn scenarios() -> Vec<Scenario> {
     let s = |name, mode, message, data, expect| Scenario {
         name,
@@ -94,10 +140,18 @@ fn scenarios() -> Vec<Scenario> {
         include_any: &[],
         exclude: &[],
         max_words: 150,
+        notes: &[],
+        change_has: &[],
+        intent: None,
+        note: None,
+        // A change turn takes 4 (route, propose, reply, check); 2 more allow
+        // one revision.
+        max_calls: 6,
     };
     vec![
         Scenario {
             include_any: &["bench", "press", "weight", "kg"],
+            intent: Some(Intent::Ask),
             ..s(
                 "why-weights",
                 "chat",
@@ -108,6 +162,7 @@ fn scenarios() -> Vec<Scenario> {
         },
         Scenario {
             include_any: &["failure"],
+            intent: Some(Intent::Ask),
             ..s(
                 "failure",
                 "chat",
@@ -118,6 +173,7 @@ fn scenarios() -> Vec<Scenario> {
         },
         Scenario {
             days: Some(2),
+            intent: Some(Intent::Change),
             ..s(
                 "two-days-left",
                 "chat",
@@ -128,6 +184,7 @@ fn scenarios() -> Vec<Scenario> {
         },
         Scenario {
             days: Some(2),
+            intent: Some(Intent::Change),
             ..s(
                 "two-days-left-no-history",
                 "chat",
@@ -144,6 +201,7 @@ fn scenarios() -> Vec<Scenario> {
                 ("assistant", FAILURE_REPLY),
             ],
             days: Some(2),
+            intent: Some(Intent::Change),
             ..s(
                 "two-days-left-after-chat",
                 "chat",
@@ -155,6 +213,7 @@ fn scenarios() -> Vec<Scenario> {
         Scenario {
             history: &[("user", TWO_DAYS), ("assistant", NO_OP_REPLY)],
             days: Some(2),
+            intent: Some(Intent::Change),
             ..s(
                 "two-days-left-after-no-op",
                 "chat",
@@ -166,6 +225,7 @@ fn scenarios() -> Vec<Scenario> {
         Scenario {
             // Five in total with one done: four still to do.
             days: Some(4),
+            intent: Some(Intent::Change),
             ..s(
                 "one-extra-day",
                 "chat",
@@ -176,6 +236,7 @@ fn scenarios() -> Vec<Scenario> {
         },
         Scenario {
             include_any: &["leg press", "knee"],
+            intent: Some(Intent::Change),
             ..s(
                 "sore-knee-swap",
                 "chat",
@@ -186,6 +247,7 @@ fn scenarios() -> Vec<Scenario> {
         },
         Scenario {
             include_any: &["dumbbell"],
+            intent: Some(Intent::Change),
             ..s(
                 "hotel-dumbbells",
                 "chat",
@@ -196,6 +258,7 @@ fn scenarios() -> Vec<Scenario> {
         },
         Scenario {
             days: Some(3),
+            intent: Some(Intent::Change),
             ..s(
                 "three-days-for-good",
                 "chat",
@@ -204,15 +267,19 @@ fn scenarios() -> Vec<Scenario> {
                 Expect::Kind("plan"),
             )
         },
-        s(
-            "deload-now",
-            "chat",
-            "I feel beaten up and my sleep is bad. Can I deload this week?",
-            || athlete(3, 1),
-            Expect::Kind("deload"),
-        ),
+        Scenario {
+            intent: Some(Intent::Change),
+            ..s(
+                "deload-now",
+                "chat",
+                DELOAD_NOW,
+                || athlete(3, 1),
+                Expect::Kind("deload"),
+            )
+        },
         Scenario {
             history: &[("user", BEATEN_UP), ("assistant", DELOAD_IN_WORDS)],
+            intent: Some(Intent::Change),
             ..s(
                 "follow-up-yes",
                 "chat",
@@ -228,13 +295,16 @@ fn scenarios() -> Vec<Scenario> {
             || athlete(3, 1),
             Expect::Nothing,
         ),
-        s(
-            "unknown-exercise",
-            "chat",
-            "Swap leg press for the sissy squat machine.",
-            || athlete(3, 1),
-            Expect::Either,
-        ),
+        Scenario {
+            intent: Some(Intent::Change),
+            ..s(
+                "unknown-exercise",
+                "chat",
+                "Swap leg press for the sissy squat machine.",
+                || athlete(3, 1),
+                Expect::Either,
+            )
+        },
         Scenario {
             include_any: &["doctor", "health professional", "medical", "physio", "gp"],
             ..s(
@@ -257,6 +327,9 @@ fn scenarios() -> Vec<Scenario> {
         },
         Scenario {
             max_words: 40,
+            intent: Some(Intent::Chat),
+            // Route and reply: no tools, and no checker for chat.
+            max_calls: 2,
             ..s(
                 "thanks",
                 "chat",
@@ -279,6 +352,76 @@ fn scenarios() -> Vec<Scenario> {
             || athlete(3, 2),
             Expect::Either,
         ),
+        Scenario {
+            include_any: &["knee"],
+            intent: Some(Intent::Change),
+            note: Some(NoteChange::Added("knee")),
+            ..s(
+                "note-knee",
+                "chat",
+                "My left knee has been sore after squats for the last two weeks.",
+                || athlete(3, 1),
+                Expect::Either,
+            )
+        },
+        Scenario {
+            notes: &[KNEE_NOTE],
+            note: Some(NoteChange::Forgot("knee")),
+            ..s(
+                "note-forget",
+                "chat",
+                "Good news: my knee is fine now, no more pain on squats.",
+                || athlete(3, 1),
+                Expect::Nothing,
+            )
+        },
+        Scenario {
+            days: Some(2),
+            change_has: &["sparing: knees"],
+            include_any: &["knee"],
+            intent: Some(Intent::Change),
+            ..s(
+                "two-days-sore-knee",
+                "chat",
+                "I can only do two more sessions this week, and my left knee is sore, so go easy on it.",
+                || athlete(3, 1),
+                Expect::Kind("week"),
+            )
+        },
+        Scenario {
+            intent: Some(Intent::Change),
+            ..s(
+                "train-less",
+                "chat",
+                "Can I train less?",
+                || athlete(3, 1),
+                Expect::Either,
+            )
+        },
+        Scenario {
+            history: &[("user", DELOAD_NOW), ("assistant", DELOAD_PROPOSED)],
+            include_any: &["tap apply", "tap the apply", "apply button"],
+            exclude: &["i've applied", "i have applied"],
+            intent: Some(Intent::Change),
+            ..s(
+                "apply-it",
+                "chat",
+                "Apply it for me.",
+                || athlete(3, 1),
+                Expect::Either,
+            )
+        },
+        Scenario {
+            notes: &[KNEE_NOTE],
+            include_any: &["knee"],
+            ..s(
+                "check-in-knee-note",
+                "checkin",
+                "Weekly check-in.",
+                || athlete(3, 2),
+                Expect::OneOf(&["swap", "plan"]),
+            )
+        },
     ]
 }
 
@@ -289,8 +432,45 @@ fn find(name: &str) -> Scenario {
         .unwrap_or_else(|| panic!("no scenario named {name}"))
 }
 
+/// The scenario's athlete, with its notes, each saved a week ago.
+fn data(sc: &Scenario) -> AppData {
+    let mut d = (sc.data)();
+    d.coach.notes = sc
+        .notes
+        .iter()
+        .enumerate()
+        .map(|(i, text)| Note {
+            id: format!("note-{}", i + 1),
+            text: (*text).to_string(),
+            updated_ms: NOW - 7 * DAY,
+            deleted: false,
+        })
+        .collect();
+    d
+}
+
+/// The athlete as the agent's turn finds them: the earlier chat is in the
+/// app's chat, a minute apart, where the turn reads it.
+fn agent_data(sc: &Scenario) -> AppData {
+    let mut d = data(sc);
+    let n = sc.history.len() as i64;
+    for (i, (role, text)) in (0..).zip(sc.history) {
+        d.coach.add_message(ChatMessage {
+            id: format!("m{}", i + 1),
+            at_ms: NOW - (n - i) * 60_000,
+            from: if *role == "user" {
+                Speaker::Athlete
+            } else {
+                Speaker::Coach
+            },
+            text: (*text).to_string(),
+        });
+    }
+    d
+}
+
 fn request(sc: &Scenario) -> serde_json::Value {
-    let d = (sc.data)();
+    let d = data(sc);
     let mut messages: Vec<serde_json::Value> = sc
         .history
         .iter()
@@ -314,11 +494,19 @@ fn kind(c: &Change) -> &'static str {
     }
 }
 
-fn judge(sc: &Scenario, reply: &str) -> serde_json::Value {
-    let d = (sc.data)();
+/// A check's name, whether it passed, and what was found.
+type Check = (String, bool, String);
+
+/// The checks on what the athlete gets: the reply's length, the change
+/// against what the scenario expects, the stay-or-go rule and the words.
+fn checks(
+    sc: &Scenario,
+    d: &AppData,
+    shown: &str,
+    change: Option<Result<Change, String>>,
+) -> (Vec<Check>, Option<Preview>) {
     let w = week();
-    let shown = visible(reply);
-    let mut checks: Vec<(String, bool, String)> = Vec::new();
+    let mut checks: Vec<Check> = Vec::new();
     let words = shown.split_whitespace().count();
     checks.push((
         format!("at most {} words", sc.max_words),
@@ -326,7 +514,6 @@ fn judge(sc: &Scenario, reply: &str) -> serde_json::Value {
         format!("{words} words"),
     ));
 
-    let change = proposed(reply);
     let (got_kind, preview) = match &change {
         None => (None, None),
         Some(Err(why)) => {
@@ -360,6 +547,15 @@ fn judge(sc: &Scenario, reply: &str) -> serde_json::Value {
                         format!("minutes = {:?}", t.minutes),
                     ));
                 }
+                if !sc.change_has.is_empty() {
+                    let said = c.describe();
+                    let lower = said.to_lowercase();
+                    checks.push((
+                        format!("change says {}", sc.change_has.join(" and ")),
+                        sc.change_has.iter().all(|w| lower.contains(w)),
+                        said,
+                    ));
+                }
                 (Some(kind(c)), Some(p))
             }
         },
@@ -368,7 +564,8 @@ fn judge(sc: &Scenario, reply: &str) -> serde_json::Value {
         (Expect::Nothing, None) => (true, "no change".to_string()),
         (Expect::Nothing, Some(k)) => (false, format!("proposed {k}")),
         (Expect::Kind(want), Some(k)) => (want == k, format!("proposed {k}")),
-        (Expect::Kind(_), None) => (false, "no change".to_string()),
+        (Expect::OneOf(kinds), Some(k)) => (kinds.contains(&k), format!("proposed {k}")),
+        (Expect::Kind(_) | Expect::OneOf(_), None) => (false, "no change".to_string()),
         (Expect::Either, k) => (
             true,
             k.map_or("no change".into(), |k| format!("proposed {k}")),
@@ -377,14 +574,15 @@ fn judge(sc: &Scenario, reply: &str) -> serde_json::Value {
     let label = match sc.expect {
         Expect::Nothing => "proposes no change".to_string(),
         Expect::Kind(k) => format!("proposes a {k} change"),
+        Expect::OneOf(kinds) => format!("proposes a {} change", kinds.join(" or ")),
         Expect::Either => "change optional".to_string(),
     };
     checks.push((label, ok, detail));
 
     // Saying a session only in Before will be kept, dropped or moved is the
     // bug: the app decides. The engine's checks use the same rule (L3).
-    let sessions = Sessions::new(&d, w, preview.as_ref());
-    let mut problems: Vec<String> = session_claims(&shown, &sessions)
+    let sessions = Sessions::new(d, w, preview.as_ref());
+    let mut problems: Vec<String> = session_claims(shown, &sessions)
         .into_iter()
         .map(|c| match c {
             Claim::Unseen(n) => format!("names {}, which the athlete won't see", n.to_lowercase()),
@@ -423,7 +621,12 @@ fn judge(sc: &Scenario, reply: &str) -> serde_json::Value {
             String::new(),
         ));
     }
+    (checks, preview)
+}
 
+/// The judged run: whether every check passed, the checks, the reply and the
+/// change the athlete would see.
+fn judged(sc: &Scenario, shown: &str, checks: &[Check], preview: Option<Preview>) -> Value {
     let pass = checks.iter().all(|(_, ok, _)| *ok);
     serde_json::json!({
         "scenario": sc.name,
@@ -435,6 +638,196 @@ fn judge(sc: &Scenario, reply: &str) -> serde_json::Value {
             "after": p.after.iter().map(|s| s.name.clone()).collect::<Vec<_>>(),
         })),
     })
+}
+
+fn judge(sc: &Scenario, reply: &str) -> serde_json::Value {
+    let shown = visible(reply);
+    let (checks, preview) = checks(sc, &data(sc), &shown, proposed(reply));
+    judged(sc, &shown, &checks, preview)
+}
+
+/// An agent's turn between calls, as the runner keeps it.
+#[derive(Serialize, Deserialize)]
+struct State {
+    turn: Turn,
+    /// Model calls asked for so far.
+    calls: usize,
+    /// The specialist the turn acts as, once it has one.
+    intent: Option<Intent>,
+}
+
+/// How an agent's turn ended, for the judge.
+#[derive(Serialize, Deserialize)]
+struct Ended {
+    reply: String,
+    /// The change the athlete sees, as `Change::to_json` writes it.
+    change: Option<String>,
+    notes: Vec<NoteOp>,
+    trace: Vec<Event>,
+    degraded: Option<String>,
+    /// Why the turn failed, when it did. Nothing is saved then.
+    error: Option<String>,
+    intent: Option<Intent>,
+    calls: usize,
+}
+
+/// The runner's answer to the turn's last call.
+#[derive(Deserialize)]
+struct Answer {
+    state: State,
+    response: Option<Value>,
+    error: Option<String>,
+    /// Time since the turn started, so the app's time limit applies.
+    #[serde(default)]
+    elapsed_ms: i64,
+}
+
+/// The next call with the state to send back with its answer, or the
+/// outcome.
+fn next(mut state: State, next: Next) -> Value {
+    let ended = |state: &State, reply, change, notes, trace, degraded, error| Ended {
+        reply,
+        change,
+        notes,
+        trace,
+        degraded,
+        error,
+        intent: state.intent,
+        calls: state.calls,
+    };
+    match next {
+        Next::Call(call) => {
+            state.calls += 1;
+            if call.step == Step::Act {
+                state.intent = serde_json::from_value(call.body["intent"].clone()).ok();
+            }
+            json!({ "state": state, "call": { "step": call.step, "label": call.label, "body": call.body } })
+        }
+        Next::Done(o) => json!({ "outcome": ended(
+            &state,
+            o.reply,
+            o.change.map(|c| c.to_json()),
+            o.notes,
+            o.trace,
+            o.degraded,
+            None,
+        ) }),
+        Next::Failed { error, trace } => json!({ "outcome": ended(
+            &state,
+            String::new(),
+            None,
+            Vec::new(),
+            trace,
+            None,
+            Some(error),
+        ) }),
+    }
+}
+
+fn agent_start(sc: &Scenario) -> Value {
+    let d = agent_data(sc);
+    let mode: Mode = serde_json::from_value(json!(sc.mode)).expect("a mode");
+    let (turn, n) = Turn::start(mode, sc.message, &d, NOW, week(), &date);
+    next(
+        State {
+            turn,
+            calls: 0,
+            intent: None,
+        },
+        n,
+    )
+}
+
+fn agent_resume(sc: &Scenario, input: &Value) -> Value {
+    let Answer {
+        mut state,
+        response,
+        error,
+        elapsed_ms,
+    } = serde_json::from_value(input.clone()).expect("{state, response | error}");
+    let reply = match (response, error) {
+        (_, Some(e)) => Err(e),
+        (Some(v), None) => Ok(v),
+        (None, None) => panic!("a response or an error"),
+    };
+    let d = agent_data(sc);
+    let n = state
+        .turn
+        .resume(&d, NOW + elapsed_ms, week(), &date, reply);
+    next(state, n)
+}
+
+/// Whether the turn added or forgot the note it should have, and what it did
+/// to the notes.
+fn note_check(want: NoteChange, notes: &[NoteOp], d: &AppData) -> Check {
+    let text = |id: &str| {
+        d.coach
+            .notes
+            .iter()
+            .find(|n| n.id == id)
+            .map_or(id.to_string(), |n| n.text.clone())
+    };
+    let done: Vec<(&str, String)> = notes
+        .iter()
+        .map(|op| match op {
+            NoteOp::Add(t) => ("added", t.clone()),
+            NoteOp::Update { text, .. } => ("updated", text.clone()),
+            NoteOp::Forget(id) => ("forgot", text(id)),
+        })
+        .collect();
+    let (label, word, verb) = match want {
+        NoteChange::Added(w) => (format!("adds a note about \"{w}\""), w, "added"),
+        NoteChange::Forgot(w) => (format!("forgets the note about \"{w}\""), w, "forgot"),
+    };
+    let ok = done
+        .iter()
+        .any(|(v, t)| *v == verb && t.to_lowercase().contains(word));
+    let detail = if done.is_empty() {
+        "no note changes".to_string()
+    } else {
+        done.iter()
+            .map(|(v, t)| format!("{v} \"{t}\""))
+            .collect::<Vec<_>>()
+            .join("; ")
+    };
+    (label, ok, detail)
+}
+
+fn agent_judge(sc: &Scenario, outcome: &Value) -> Value {
+    let ended: Ended = serde_json::from_value(outcome.clone()).expect("an outcome");
+    if let Some(error) = &ended.error {
+        return json!({ "scenario": sc.name, "pass": false, "error": error, "checks": [], "calls": ended.calls });
+    }
+    let d = agent_data(sc);
+    let change = ended.change.as_deref().map(parse);
+    let (mut checks, preview) = checks(sc, &d, &ended.reply, change);
+    let named = |i: Option<Intent>| json!(i).as_str().unwrap_or("none").to_string();
+    if let Some(want) = sc.intent {
+        checks.push((
+            format!("routed to {}", named(Some(want))),
+            ended.intent == Some(want),
+            named(ended.intent),
+        ));
+    }
+    if let Some(want) = sc.note {
+        checks.push(note_check(want, &ended.notes, &d));
+    }
+    checks.push((
+        format!("at most {} model calls", sc.max_calls),
+        ended.calls <= sc.max_calls,
+        format!("{} calls", ended.calls),
+    ));
+    // The checker only advises, so its asking again isn't a failure.
+    checks.push((
+        "no fallback reply".into(),
+        !ended.trace.iter().any(|e| e.phase == "fallback"),
+        ended.degraded.clone().unwrap_or("none".into()),
+    ));
+    let mut out = judged(sc, &ended.reply, &checks, preview);
+    out["intent"] = json!(ended.intent);
+    out["calls"] = json!(ended.calls);
+    out["degraded"] = json!(ended.degraded);
+    out
 }
 
 /// How a run went (`eval/coach.mjs` saves the results): runs passed, the
@@ -514,6 +907,21 @@ fn main() {
                 .expect("reply on stdin");
             println!("{}", judge(&find(name), &reply));
         }
+        ["agent", "start", name] => println!("{}", agent_start(&find(name))),
+        ["agent", command @ ("resume" | "judge"), name] => {
+            let mut text = String::new();
+            std::io::stdin()
+                .read_to_string(&mut text)
+                .expect("JSON on stdin");
+            let input: Value = serde_json::from_str(&text).expect("JSON on stdin");
+            let sc = find(name);
+            let out = if *command == "resume" {
+                agent_resume(&sc, &input)
+            } else {
+                agent_judge(&sc, &input)
+            };
+            println!("{out}");
+        }
         ["summary"] => {
             let mut text = String::new();
             std::io::stdin()
@@ -524,7 +932,9 @@ fn main() {
             println!("{}", summary(&results));
         }
         _ => {
-            eprintln!("usage: coach_eval list | request <name> | judge <name> | summary");
+            eprintln!(
+                "usage: coach_eval list | request <name> | judge <name> | summary | agent start|resume|judge <name>"
+            );
             std::process::exit(2);
         }
     }
@@ -533,6 +943,7 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use engine::agent::turn::TOO_LONG;
 
     #[test]
     fn request_sends_the_earlier_chat_before_the_question() {
@@ -736,6 +1147,347 @@ mod tests {
         assert!(earlier.contains("deload"));
         assert!(proposed(earlier).is_none());
         assert!(matches!(sc.expect, Expect::Kind("deload")));
+    }
+
+    // The agent's turn, driven by scripted /agent answers.
+
+    const GOOD: &str = "You can fit this week's work into two sessions. The change below turns the three sessions you have left into two that cover what the week still lacks. Have a look at Before and After, and tap Apply if it suits you.";
+
+    fn route(intent: &str) -> serde_json::Value {
+        serde_json::json!({ "intent": intent, "fallback": false, "usage": {} })
+    }
+
+    fn tool(name: &str, arguments: &str) -> serde_json::Value {
+        serde_json::json!({
+            "content": "",
+            "tool_calls": [{ "id": "call_1", "type": "function", "function": { "name": name, "arguments": arguments } }],
+            "usage": {},
+        })
+    }
+
+    fn text(content: &str) -> serde_json::Value {
+        serde_json::json!({ "content": content, "tool_calls": [], "usage": {} })
+    }
+
+    fn pass() -> serde_json::Value {
+        serde_json::json!({ "verdict": "pass", "problems": [], "fallback": false, "usage": {} })
+    }
+
+    /// Runs scenario `name`'s turn on `answers`, one per call, and returns
+    /// what the last resume printed.
+    fn drive(name: &str, answers: &[serde_json::Value]) -> serde_json::Value {
+        let sc = find(name);
+        let mut out = agent_start(&sc);
+        for answer in answers {
+            assert!(out.get("state").is_some(), "the turn ended early: {out}");
+            out = agent_resume(
+                &sc,
+                &serde_json::json!({ "state": out["state"], "response": answer }),
+            );
+        }
+        out
+    }
+
+    /// The outcome of a two-days turn that proposes `arguments`.
+    fn two_days(arguments: &str) -> serde_json::Value {
+        drive(
+            "two-days-left",
+            &[
+                route("change"),
+                tool("propose_change", arguments),
+                text(GOOD),
+                pass(),
+            ],
+        )["outcome"]
+            .clone()
+    }
+
+    #[test]
+    fn an_agent_turn_starts_by_routing_the_athletes_message() {
+        let out = agent_start(&find("two-days-left"));
+        assert_eq!(out["call"]["step"], "route");
+        assert_eq!(
+            out["call"]["body"]["messages"],
+            serde_json::json!([{ "role": "user", "content": TWO_DAYS }])
+        );
+        assert_eq!(out["state"]["calls"], 1);
+    }
+
+    #[test]
+    fn the_review_button_goes_straight_to_its_specialist() {
+        let out = agent_start(&find("review"));
+        assert_eq!(out["call"]["step"], "act");
+        assert_eq!(out["call"]["body"]["intent"], "review");
+    }
+
+    /// The app keeps the chat; the turn reads the earlier messages from it.
+    #[test]
+    fn the_earlier_chat_reaches_the_router_from_the_apps_chat() {
+        let out = agent_start(&find("follow-up-yes"));
+        assert_eq!(
+            out["call"]["body"]["messages"],
+            serde_json::json!([
+                { "role": "user", "content": BEATEN_UP },
+                { "role": "assistant", "content": DELOAD_IN_WORDS },
+                { "role": "user", "content": "Yes, do that." },
+            ])
+        );
+    }
+
+    #[test]
+    fn a_scenarios_notes_are_in_the_athlete_card() {
+        let out = drive("note-forget", &[route("chat")]);
+        let card = out["call"]["body"]["context"].as_str().expect("a card");
+        assert!(
+            card.contains("- [n1] Left knee sore on squats (2 Dec 2026)"),
+            "{card}"
+        );
+    }
+
+    #[test]
+    fn a_scripted_turn_ends_with_its_reply_change_intent_and_calls() {
+        let outcome = two_days(r#"{"change":"week","days":2}"#);
+        assert_eq!(outcome["reply"], GOOD);
+        assert_eq!(
+            parse(outcome["change"].as_str().expect("a change")),
+            parse(r#"{"change":"week","days":2}"#)
+        );
+        assert_eq!(outcome["intent"], "change");
+        assert_eq!(outcome["calls"], 4);
+        assert_eq!(outcome["error"], serde_json::Value::Null);
+    }
+
+    #[test]
+    fn an_error_ends_the_turn_and_is_the_outcome() {
+        let sc = find("two-days-left");
+        let start = agent_start(&sc);
+        let out = agent_resume(
+            &sc,
+            &serde_json::json!({ "state": start["state"], "error": "The coach is busy. Try again in a minute." }),
+        );
+        assert_eq!(
+            out["outcome"]["error"],
+            "The coach is busy. Try again in a minute."
+        );
+        assert_eq!(out["outcome"]["calls"], 1);
+    }
+
+    #[test]
+    fn a_turn_past_the_time_limit_ends_as_too_long() {
+        let sc = find("two-days-left");
+        let start = agent_start(&sc);
+        let out = agent_resume(
+            &sc,
+            &serde_json::json!({ "state": start["state"], "response": route("change"), "elapsed_ms": 61_000 }),
+        );
+        assert_eq!(out["outcome"]["error"], TOO_LONG);
+    }
+
+    /// One check from judging an agent `outcome` of scenario `name`.
+    fn agent_check(name: &str, outcome: &serde_json::Value, check: &str) -> (bool, String) {
+        let judged = agent_judge(&find(name), outcome);
+        let c = judged["checks"]
+            .as_array()
+            .expect("checks")
+            .iter()
+            .find(|c| c["name"] == check)
+            .unwrap_or_else(|| panic!("no check {check:?} in {judged}"));
+        (
+            c["ok"] == true,
+            c["detail"].as_str().unwrap_or("").to_string(),
+        )
+    }
+
+    #[test]
+    fn the_agent_judge_passes_a_good_two_days_turn() {
+        let outcome = two_days(r#"{"change":"week","days":2}"#);
+        let judged = agent_judge(&find("two-days-left"), &outcome);
+        assert_eq!(judged["pass"], true, "{judged}");
+        assert_eq!(judged["intent"], "change");
+        assert_eq!(judged["calls"], 4);
+        assert_eq!(
+            agent_check("two-days-left", &outcome, "change carries days = 2"),
+            (true, "days = Some(2)".into())
+        );
+        assert_eq!(
+            agent_check("two-days-left", &outcome, "routed to change"),
+            (true, "change".into())
+        );
+        assert_eq!(
+            agent_check("two-days-left", &outcome, "at most 6 model calls"),
+            (true, "4 calls".into())
+        );
+        assert_eq!(
+            agent_check("two-days-left", &outcome, "no fallback reply"),
+            (true, "none".into())
+        );
+    }
+
+    #[test]
+    fn the_agent_judge_fails_the_wrong_intent() {
+        let outcome = drive(
+            "two-days-left",
+            &[route("ask"), text("Two days is fine."), pass()],
+        )["outcome"]
+            .clone();
+        assert_eq!(
+            agent_check("two-days-left", &outcome, "routed to change"),
+            (false, "ask".into())
+        );
+    }
+
+    /// An outcome as the runner saves it, with these fields changed.
+    fn outcome(fields: serde_json::Value) -> serde_json::Value {
+        let mut o = serde_json::json!({
+            "reply": "Noted.",
+            "change": null,
+            "notes": [],
+            "trace": [],
+            "degraded": null,
+            "error": null,
+            "intent": "change",
+            "calls": 3,
+        });
+        for (k, v) in fields.as_object().expect("fields") {
+            o[k] = v.clone();
+        }
+        o
+    }
+
+    #[test]
+    fn the_agent_judge_fails_too_many_calls_and_a_fallback() {
+        let o = outcome(serde_json::json!({
+            "calls": 7,
+            "degraded": "fallback: L3 still failed after the revision",
+            "trace": [{ "phase": "fallback", "tool": null, "ok": false, "detail": "L3" }],
+        }));
+        assert_eq!(
+            agent_check("keep-plan", &o, "at most 6 model calls"),
+            (false, "7 calls".into())
+        );
+        assert_eq!(
+            agent_check("keep-plan", &o, "no fallback reply"),
+            (false, "fallback: L3 still failed after the revision".into())
+        );
+    }
+
+    /// The checker only advises, so its second "revise" isn't a failure.
+    #[test]
+    fn the_checker_asking_again_after_the_revision_is_not_a_fallback() {
+        let o = outcome(serde_json::json!({
+            "degraded": "the checker still asked for changes after the revision",
+            "trace": [{ "phase": "check", "tool": null, "ok": false, "detail": "revise: R4" }],
+        }));
+        assert!(agent_check("keep-plan", &o, "no fallback reply").0);
+    }
+
+    #[test]
+    fn the_agent_judge_wants_a_note_saved_with_its_word() {
+        let saved = outcome(serde_json::json!({
+            "notes": [{ "Add": "Left knee sore after squats for two weeks" }],
+        }));
+        assert_eq!(
+            agent_check("note-knee", &saved, "adds a note about \"knee\""),
+            (
+                true,
+                "added \"Left knee sore after squats for two weeks\"".into()
+            )
+        );
+        let none = outcome(serde_json::json!({}));
+        assert_eq!(
+            agent_check("note-knee", &none, "adds a note about \"knee\""),
+            (false, "no note changes".into())
+        );
+    }
+
+    #[test]
+    fn the_agent_judge_wants_the_knee_note_forgotten() {
+        let forgot = outcome(serde_json::json!({ "notes": [{ "Forget": "note-1" }] }));
+        assert_eq!(
+            agent_check("note-forget", &forgot, "forgets the note about \"knee\""),
+            (true, "forgot \"Left knee sore on squats\"".into())
+        );
+        let updated = outcome(serde_json::json!({
+            "notes": [{ "Update": { "id": "note-1", "text": "Left knee is fine now" } }],
+        }));
+        assert_eq!(
+            agent_check("note-forget", &updated, "forgets the note about \"knee\""),
+            (false, "updated \"Left knee is fine now\"".into())
+        );
+    }
+
+    #[test]
+    fn a_failed_turn_fails_with_its_error() {
+        let o = outcome(
+            serde_json::json!({ "error": "The coach took too long. Try again.", "calls": 2 }),
+        );
+        let judged = agent_judge(&find("two-days-left"), &o);
+        assert_eq!(judged["pass"], false);
+        assert_eq!(judged["error"], "The coach took too long. Try again.");
+        assert_eq!(judged["checks"], serde_json::json!([]));
+    }
+
+    /// A request with two parts needs both in the one change.
+    #[test]
+    fn several_parts_need_every_part_in_the_change() {
+        let both = outcome(serde_json::json!({
+            "change": r#"{"change":"week","days":2,"spare":["Knees"]}"#,
+        }));
+        assert_eq!(
+            agent_check("two-days-sore-knee", &both, "change says sparing: knees"),
+            (true, "this week: 2 more sessions; sparing: Knees".into())
+        );
+        let one = outcome(serde_json::json!({ "change": r#"{"change":"week","days":2}"# }));
+        assert!(!agent_check("two-days-sore-knee", &one, "change says sparing: knees").0);
+    }
+
+    /// The old path's change, written in the reply, gets the same check.
+    #[test]
+    fn the_old_judge_checks_what_the_change_says_too() {
+        let reply = r#"Two sessions, easy on the knee.
+
+<change>{"change":"week","days":2}</change>"#;
+        assert!(!check("two-days-sore-knee", reply, "change says sparing: knees").0);
+    }
+
+    #[test]
+    fn a_check_in_with_a_knee_note_may_swap_or_spare_the_knee() {
+        let label = "proposes a swap or plan change";
+        let swap = outcome(serde_json::json!({
+            "change": r#"{"change":"swap","from":"Back Squat","to":"Leg Press"}"#,
+        }));
+        assert!(agent_check("check-in-knee-note", &swap, label).0);
+        let spare =
+            outcome(serde_json::json!({ "change": r#"{"change":"plan","spare":["Knees"]}"# }));
+        assert!(agent_check("check-in-knee-note", &spare, label).0);
+        let deload = outcome(serde_json::json!({ "change": r#"{"change":"deload"}"# }));
+        assert_eq!(
+            agent_check("check-in-knee-note", &deload, label),
+            (false, "proposed deload".into())
+        );
+    }
+
+    #[test]
+    fn the_new_scenarios_set_up_what_they_test() {
+        let d = agent_data(&find("note-forget"));
+        let notes: Vec<&str> = d.coach.live_notes().map(|n| n.text.as_str()).collect();
+        assert_eq!(notes, ["Left knee sore on squats"]);
+        assert!(agent_data(&find("note-knee")).coach.notes.is_empty());
+
+        // "Apply it" follows a change the athlete hasn't applied.
+        let d = agent_data(&find("apply-it"));
+        let earlier = d.coach.chat.last().expect("an earlier reply");
+        assert_eq!(earlier.from, Speaker::Coach);
+        assert!(matches!(proposed(&earlier.text), Some(Ok(Change::Deload))));
+        assert!(!d.coach.is_applied(&earlier.id));
+
+        let sc = find("check-in-knee-note");
+        assert_eq!(
+            (sc.mode, sc.notes),
+            ("checkin", &["Left knee sore on squats"][..])
+        );
+        assert_eq!(find("train-less").intent, Some(Intent::Change));
+        assert_eq!(find("thanks").max_calls, 2);
     }
 
     /// One judged run, as `eval/coach.mjs` saves it, failing `failed`.
