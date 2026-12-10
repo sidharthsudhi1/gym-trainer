@@ -510,10 +510,23 @@ fn normal(text: &str) -> String {
     text.to_lowercase().replace('’', "'")
 }
 
-/// Says the plan changed or will change. A note isn't the plan.
+/// Says the plan changed or will change. A note isn't the plan, an offer
+/// ("If…", "Once…") claims nothing, and nor does "nothing changes until you
+/// tap Apply", though what comes before it in the sentence still counts.
 fn claims_change(sentence: &str) -> bool {
-    let s = normal(sentence);
+    let mut s = normal(sentence);
     if has_words(&s, "note") || has_words(&s, "notes") {
+        return false;
+    }
+    if let Some(i) = ["nothing changes", "nothing will change"]
+        .iter()
+        .filter_map(|p| s.find(p))
+        .min()
+    {
+        s.truncate(i);
+    }
+    let start = s.trim_start();
+    if start.starts_with("if ") || start.starts_with("once ") {
         return false;
     }
     let after = |starts: &[&str], what: &[&str]| {
@@ -1053,6 +1066,8 @@ mod tests {
             "I’ll swap Back Squat for Leg Press.",
             "Your plan has been updated.",
             "Tap Apply to make it happen.",
+            // "Nothing changes until…" doesn't excuse the rest of the sentence.
+            "I've swapped Back Squat for Leg Press, and nothing changes until you tap Apply.",
         ] {
             assert_eq!(rules(&check(claim, &none)), [Rule::Claims], "{claim}");
         }
@@ -1065,6 +1080,11 @@ mod tests {
             "I can change the rest of this week to 5 days. Want me to?",
             "You are now in week 4 of 6.",
             "I've added a note about your knee.",
+            // Offers and how the card works, from the agent runs (change 2).
+            "If a change suits you, the app will show Before and After for you to review, and nothing changes until you tap Apply.",
+            "Nothing changes until you see the proposal and tap Apply.",
+            "If you can only do 2 more, the app will rebuild the week around that.",
+            "Once you tell me a number, I'll propose a change and the app will rebuild the week around it.",
         ] {
             assert_eq!(check(fine, &none), [], "{fine}");
         }
