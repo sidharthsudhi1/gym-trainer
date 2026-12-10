@@ -403,12 +403,18 @@ impl Tools {
             return Ok(preview);
         }
         // Athletes often give the week's total, but days counts the sessions
-        // left, so the model sees the total its days make.
+        // left, so the model sees the total its days make, and the sum that
+        // turns a total into days.
         let (done, left) = (d.done_this_week(week), p.after.len());
         let total = done + left;
         let noun = if total == 1 { "session" } else { "sessions" };
+        let sum = if done > 0 {
+            format!(" For N sessions in total, days is N minus {done}.")
+        } else {
+            String::new()
+        };
         Ok(format!(
-            "{preview}This week with this change: {done} done and {left} left, {total} {noun} in total."
+            "{preview}This week with this change: {done} done and {left} left, {total} {noun} in total.{sum}"
         ))
     }
 
@@ -648,7 +654,7 @@ mod tests {
         let (card, total) = s.rsplit_once('\n').unwrap();
         assert_eq!(
             total,
-            "This week with this change: 1 done and 2 left, 3 sessions in total."
+            "This week with this change: 1 done and 2 left, 3 sessions in total. For N sessions in total, days is N minus 1."
         );
         assert_eq!(
             t.proposal(),
@@ -662,12 +668,27 @@ mod tests {
     #[test]
     fn a_week_change_gives_the_week_s_total() {
         // "One extra session, five in total" with 1 done is days 4. The total
-        // shows the model when it took the athlete's total for days.
+        // shows the model when it took the athlete's total for days, and the
+        // sum gives it the right days.
         let d = athlete(3, 1);
         let s = once(&d, "propose_change", r#"{"change":"week","days":5}"#).unwrap();
         assert!(
-            s.ends_with("\nThis week with this change: 1 done and 5 left, 6 sessions in total."),
+            s.ends_with(
+                "\nThis week with this change: 1 done and 5 left, 6 sessions in total. For N sessions in total, days is N minus 1."
+            ),
             "{s}"
+        );
+        // With none done, days is the total.
+        let none_done = once(
+            &athlete(3, 0),
+            "propose_change",
+            r#"{"change":"week","days":2}"#,
+        )
+        .unwrap();
+        assert!(
+            none_done
+                .ends_with("\nThis week with this change: 0 done and 2 left, 2 sessions in total."),
+            "{none_done}"
         );
         let plan = once(&d, "propose_change", r#"{"change":"plan","days":3}"#).unwrap();
         assert!(!plan.contains("in total"), "{plan}");
