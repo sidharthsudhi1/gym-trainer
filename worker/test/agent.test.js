@@ -118,10 +118,10 @@ test('each intent has its specialist, and changes go through propose_change', ()
   assert.match(SPECIALISTS.change, /Describe only what it returned/);
   assert.match(SPECIALISTS.change, /put the number of sessions the athlete can still do this week in days/);
   assert.match(SPECIALISTS.change, /never say which planned sessions stay or go/);
-  // "One extra session, five in total" with one done is days 4; the model sent 5 (changes 3 and 4).
+  // "One extra session, five in total" with one done is days 4; the model sent 5 (changes 3 to 6), so the engine does the sum.
   assert.match(
     SPECIALISTS.change,
-    /^- If the athlete gives a total for the week, days is that total minus the sessions done\. propose_change's result ends with the week's total: if it isn't what they asked for, call propose_change again with the right days\.$/m,
+    /^- If the athlete gives a total for the week, pass it as total, not days\. propose_change's result ends with the week's total: if it isn't what they asked for, call propose_change again\.$/m,
   );
   assert.match(SPECIALISTS.change, /Only the athlete can apply a change, by tapping Apply/);
   assert.match(SPECIALISTS.change, /call propose_change for it again, so its card shows with your reply/);
@@ -182,6 +182,12 @@ test('propose_change counts days from now, and keeps lasting changes for plan', 
   assert.match(description, /plan: the plan for good: use it when the athlete says from now on, every week or for good/);
   assert.doesNotMatch(description, /swap options/);
   assert.match(parameters.properties.days.description, /^week: sessions left this week after the change; plan: sessions a week\.$/);
+  assert.match(description, /with 2 left and one more wanted, days is 3\. When the athlete gives the week's total, give total instead, and the app works out days\./);
+  assert.deepEqual(parameters.properties.total, {
+    type: 'integer',
+    minimum: 1,
+    description: 'week only: the sessions in the whole week, done ones included, when the athlete gives that total. Give it instead of days.',
+  });
 });
 
 test('every tool an intent lists has a well-formed schema, and every schema is used', () => {

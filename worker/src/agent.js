@@ -68,13 +68,19 @@ export const TOOLS = [
       'Nothing changes until the athlete taps Apply. Call it before describing any change; if you call it again, the last successful call is the one the athlete sees. ' +
       'Leave out what stays the same; a list replaces the current one. ' +
       "week: the rest of this week only. days is how many sessions are left to do this week once the change is made, not the week's total: " +
-      'with 2 left and one more wanted, days is 3. days 1 to 6; minutes 30 to 120. It replaces any earlier change to this week, so include everything that differs. ' +
+      "with 2 left and one more wanted, days is 3. When the athlete gives the week's total, give total instead, and the app works out days. " +
+      'days 1 to 6; minutes 30 to 120. It replaces any earlier change to this week, so include everything that differs. ' +
       'plan: the plan for good: use it when the athlete says from now on, every week or for good. days 2 to 6; minutes 45, 60, 75 or 90; weekly_sets 10 to 20; block_weeks 4 to 8. ' +
       'swap: one exercise for another for good, in every session. If "to" is one the app can\'t use, the error lists the ones it can. ' +
       'deload: makes this week the deload week. new block: starts a new training block this week.',
     {
       change: { type: 'string', enum: NAMES.kinds },
       days: { type: 'integer', minimum: 1, maximum: 6, description: 'week: sessions left this week after the change; plan: sessions a week.' },
+      total: {
+        type: 'integer',
+        minimum: 1,
+        description: 'week only: the sessions in the whole week, done ones included, when the athlete gives that total. Give it instead of days.',
+      },
       minutes: { type: 'integer', minimum: 30, maximum: 120 },
       goal: { type: 'string', enum: NAMES.goals },
       weekly_sets: { type: 'integer', minimum: 10, maximum: 20 },
@@ -137,8 +143,8 @@ export const SPECIALISTS = {
     '- If propose_change returns an error, fix the arguments and try again, or explain what the app cannot do.',
     '- For a week change, put the number of sessions the athlete can still do this week in days. The app then builds that many new sessions ' +
       "covering what this week lacks, so never say which planned sessions stay or go. The app plans sessions, not weekdays, so don't promise days.",
-    '- If the athlete gives a total for the week, days is that total minus the sessions done. ' +
-      "propose_change's result ends with the week's total: if it isn't what they asked for, call propose_change again with the right days.",
+    '- If the athlete gives a total for the week, pass it as total, not days. ' +
+      "propose_change's result ends with the week's total: if it isn't what they asked for, call propose_change again.",
     '- Propose at most one change. If none is needed, say so.',
     '- Only the athlete can apply a change, by tapping Apply. If they ask you to apply one that is not applied yet, ' +
       'call propose_change for it again, so its card shows with your reply, and tell them to tap Apply.',
