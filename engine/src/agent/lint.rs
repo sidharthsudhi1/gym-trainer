@@ -675,7 +675,10 @@ pub fn check(draft: &str, f: &Facts) -> Vec<Problem> {
     } else if n > max {
         add(
             Rule::Length,
-            format!("Too long: {n} words. Keep it to {max}."),
+            format!(
+                "Too long: {n} words, over the limit of {max}. Rewrite it in at most {} words, keeping what matters most.",
+                max * 4 / 5
+            ),
         );
     }
     out
@@ -942,7 +945,9 @@ mod tests {
             check(&words(151), &f),
             [Problem {
                 rule: Rule::Length,
-                text: "Too long: 151 words. Keep it to 150.".into()
+                // Asking for less than the limit: told only "Keep it to 150",
+                // the model sent a 171-word review back unchanged.
+                text: "Too long: 151 words, over the limit of 150. Rewrite it in at most 120 words, keeping what matters most.".into()
             }]
         );
         let chat = Facts {
