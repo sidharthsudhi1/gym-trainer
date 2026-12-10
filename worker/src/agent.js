@@ -26,7 +26,8 @@ export const TOOLS_BY_INTENT = {
   ask: ['week_status', 'exercise_history', ...NOTE_TOOLS],
   change: ALL_TOOLS,
   review: ['exercise_history', 'week_status', ...NOTE_TOOLS],
-  checkin: ALL_TOOLS,
+  // Not week_status: its this-week numbers got mixed with the last 7 days.
+  checkin: ['exercise_history', 'propose_change', ...NOTE_TOOLS],
   chat: NOTE_TOOLS,
 };
 

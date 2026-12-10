@@ -251,6 +251,14 @@ test('act gives the specialist the shared rules first, then its task, the card a
   }
 });
 
+// A check-in compares the last 7 days in the athlete data with the targets.
+// week_status lists this week since Monday in the same form, and drafts and
+// the checker mixed the two: 24 of the 40 checker objections in changes 4 to
+// 7's runs.
+test('a check-in has no week_status, so its numbers come from the last 7 days alone', () => {
+  assert.deepEqual(TOOLS_BY_INTENT.checkin, ['exercise_history', 'propose_change', 'add_note', 'update_note', 'forget_note']);
+});
+
 test('a final round turns the tools off but still lists them', () => {
   const up = buildUpstream(request('act-final'), { MODEL });
   assert.equal(up.tool_choice, 'none');
