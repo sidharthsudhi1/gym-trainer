@@ -31,3 +31,5 @@
 | 2026-12-10 | 62aeed6 | checker | deepseek-ai/DeepSeek-V4.1-Flash-1017 | catches 42/42 bad (100%); passes 47/66 good (71%) | 1.1 s, 2.0 s | 1, 1 | 0.011¢ | eval/results/2026-12-10T14-00-45.360Z.json |
 | 2026-12-10 | 62aeed6 | checker | XiaomiMiMo/MiMo-V2.6-Pro | catches 37/42 bad (88%); passes 41/66 good (62%) | 1.1 s, 3.0 s | 1, 1 | 0.039¢ | eval/results/2026-12-10T14-03-35.783Z.json |
 | 2026-12-10 | 62aeed6 | scenarios, /agent | deepseek-ai/DeepSeek-V4-Flash-0731 | 23/25 passed every run; critical 13/14; runs 71/75 | 4.5 s, 8.3 s | 4, 7 | 0.038¢ | eval/results/2026-12-10T14-11-21.901Z.json |
+| 2026-12-10 | 3a243aa | scenarios, /agent | deepseek-ai/DeepSeek-V4-Flash-0731 | 24/25 passed every run; critical 14/14; runs 74/75 | 4.5 s, 9.6 s | 4, 8 | 0.039¢ | eval/results/2026-12-10T14-33-09.679Z.json |
+| 2026-12-10 | 3a243aa | router | deepseek-ai/DeepSeek-V4-Flash-0731 | 144/144 right (100%); change or not 144/144 (100%) | 0.7 s, 1.7 s | 1, 1 | 0.001¢ | eval/results/2026-12-10T14-36-02.045Z.json |
