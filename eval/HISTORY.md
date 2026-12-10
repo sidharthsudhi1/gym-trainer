@@ -24,3 +24,5 @@
 | 2026-12-10 | 0e0fd80 | scenarios, /agent, rejudged | deepseek-ai/DeepSeek-V4-Flash-0731 | 18/25 passed every run; critical 10/14; runs 63/75 | 5.3 s, 9.5 s | 4, 7 | 0.046¢ | eval/results/2026-12-10T10-40-55.507Z.json |
 | 2026-12-10 | caf03e3 | checker | deepseek-ai/DeepSeek-V4-Flash-0731 | catches 38/42 bad (90%); passes 58/66 good (88%) | 1.0 s, 1.7 s | 1, 1 | 0.010¢ | eval/results/2026-12-10T10-57-59.767Z.json |
 | 2026-12-10 | caf03e3 | scenarios, /agent | deepseek-ai/DeepSeek-V4-Flash-0731 | 17/25 passed every run; critical 9/14; runs 57/75 | 4.8 s, 25.0 s | 4, 6 | 0.030¢ | eval/results/2026-12-10T11-07-41.035Z.json |
+| 2026-12-10 | c915b67 | checker | deepseek-ai/DeepSeek-V4-Flash-0731 | catches 39/42 bad (93%); passes 53/66 good (80%) | 1.3 s, 2.6 s | 1, 1 | 0.010¢ | eval/results/2026-12-10T11-27-14.645Z.json |
+| 2026-12-10 | c915b67 | scenarios, /agent | deepseek-ai/DeepSeek-V4-Flash-0731 | 21/25 passed every run; critical 11/14; runs 71/75 | 5.3 s, 9.9 s | 4, 7 | 0.041¢ | eval/results/2026-12-10T11-34-55.632Z.json |
