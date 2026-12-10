@@ -6,7 +6,9 @@ use crate::block::DELOAD_ADVICE;
 use crate::body::{Measure, series};
 use crate::catalog::{Muscle, alternatives, exercise};
 use crate::data::{AppData, Week};
-use crate::log::{Feel, SetKind, WorkoutLog, exercise_history, fmt_kg, logged_exercise_ids};
+use crate::log::{
+    Feel, SetKind, SetLog, WorkoutLog, exercise_history, fmt_kg, logged_exercise_ids,
+};
 use crate::program::{Goal, PlannedExercise, Session, fmt_rest};
 use crate::progression::next_target;
 use crate::volume::{fmt_sets, logged_volume, sets};
@@ -138,6 +140,30 @@ fn swap_options(out: &mut String, d: &AppData) {
     }
 }
 
+/// One logged set: "70 kg x 8 (2 in reserve)".
+pub(crate) fn set_text(s: &SetLog) -> String {
+    let lift = if s.weight_kg > 0.0 {
+        format!("{} kg x {}", fmt_kg(s.weight_kg), s.reps)
+    } else {
+        format!("{} reps", s.reps)
+    };
+    let mut tags = Vec::new();
+    match s.kind {
+        SetKind::Normal => {}
+        SetKind::Warmup => tags.push("warm-up".to_string()),
+        SetKind::Drop => tags.push("drop set".to_string()),
+        SetKind::Failure => tags.push("to failure".to_string()),
+    }
+    if let Some(r) = s.rir {
+        tags.push(format!("{r} in reserve"));
+    }
+    if tags.is_empty() {
+        lift
+    } else {
+        format!("{lift} ({})", tags.join(", "))
+    }
+}
+
 pub(crate) fn workout_lines(out: &mut String, w: &WorkoutLog, date: &dyn Fn(i64) -> String) {
     let _ = writeln!(
         out,
@@ -165,28 +191,7 @@ pub(crate) fn workout_lines(out: &mut String, w: &WorkoutLog, date: &dyn Fn(i64)
             .sets
             .iter()
             .filter(|s| s.done)
-            .map(|s| {
-                let lift = if s.weight_kg > 0.0 {
-                    format!("{} kg x {}", fmt_kg(s.weight_kg), s.reps)
-                } else {
-                    format!("{} reps", s.reps)
-                };
-                let mut tags = Vec::new();
-                match s.kind {
-                    SetKind::Normal => {}
-                    SetKind::Warmup => tags.push("warm-up".to_string()),
-                    SetKind::Drop => tags.push("drop set".to_string()),
-                    SetKind::Failure => tags.push("to failure".to_string()),
-                }
-                if let Some(r) = s.rir {
-                    tags.push(format!("{r} in reserve"));
-                }
-                if tags.is_empty() {
-                    lift
-                } else {
-                    format!("{lift} ({})", tags.join(", "))
-                }
-            })
+            .map(set_text)
             .collect::<Vec<_>>();
         if !sets.is_empty() {
             let _ = writeln!(
@@ -257,16 +262,22 @@ pub(crate) fn header(
 /// the weekly target and the sessions against 2.
 pub(crate) fn last_7_days(out: &mut String, d: &AppData, now_ms: i64) {
     let since = now_ms - 7 * DAY_MS;
-    let week: Vec<&WorkoutLog> = d.logs.iter().filter(|w| w.started_ms >= since).collect();
-    let volume = logged_volume(&d.logs, since);
+    let workouts = d.logs.iter().filter(|w| w.started_ms >= since).count();
     let _ = writeln!(
         out,
-        "\n## Last 7 days\n{} workouts. Hard sets against the weekly target, and sessions (target 2), per muscle:",
-        week.len()
+        "\n## Last 7 days\n{workouts} workouts. Hard sets against the weekly target, and sessions (target 2), per muscle:"
     );
+    muscle_lines(out, d, since);
+}
+
+/// Per muscle, the hard sets since `since` against the weekly target, and
+/// the sessions against 2.
+pub(crate) fn muscle_lines(out: &mut String, d: &AppData, since: i64) {
+    let workouts: Vec<&WorkoutLog> = d.logs.iter().filter(|w| w.started_ms >= since).collect();
+    let volume = logged_volume(&d.logs, since);
     for m in Muscle::ALL {
         // A session counts for a muscle when it got at least one full set.
-        let sessions = week
+        let sessions = workouts
             .iter()
             .filter(|w| sets(&logged_volume(std::slice::from_ref(*w), 0), m) >= 1.0)
             .count();
