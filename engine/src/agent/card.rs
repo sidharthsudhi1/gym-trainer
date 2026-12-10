@@ -17,7 +17,7 @@ pub const HISTORY: usize = 10;
 
 /// "- Bench Press: 3×6–10, RIR 1–3, rest 2:00 [next: 62.5 kg × 8]". The
 /// reason for the target comes from `exercise_history`.
-fn exercise_line(pe: &PlannedExercise, d: &AppData) -> String {
+pub(super) fn exercise_line(pe: &PlannedExercise, d: &AppData) -> String {
     let t = next_target(pe, &d.logs);
     let next = match t.step {
         Step::Start => "first time".to_string(),
@@ -37,7 +37,7 @@ fn exercise_line(pe: &PlannedExercise, d: &AppData) -> String {
 }
 
 /// This week's sessions done and left, in one line.
-fn week_line(d: &AppData, week: Week, date: &dyn Fn(i64) -> String) -> String {
+pub(super) fn week_line(d: &AppData, week: Week, date: &dyn Fn(i64) -> String) -> String {
     let done: Vec<String> = d
         .logs
         .iter()

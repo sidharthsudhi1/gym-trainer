@@ -1,0 +1,951 @@
+//! The tools the coach calls during a turn, run on the phone. The Worker owns
+//! their JSON schemas (worker/src/agent.js). Results are short plain text, and
+//! an error says how to fix the call.
+
+use super::card::{exercise_line, week_line};
+use crate::change::{Change, Preview, find_exercise, parse};
+use crate::coach::{block_line, muscle_lines, name, set_text};
+use crate::data::{AppData, Week};
+use crate::memory::{CoachMemory, MAX_NOTES, NOTE_CHARS, Note, NoteError};
+use crate::program::Session;
+use crate::progression::next_target;
+use crate::volume::fmt_sets;
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::fmt::Write;
+
+/// Tool calls a turn may make, failed ones included.
+pub const MAX_CALLS: u8 = 6;
+/// `propose_change` calls a turn may make.
+pub const MAX_PROPOSALS: u8 = 3;
+
+/// A change to the notes, made when the turn finishes, so a failed turn
+/// changes nothing. Ids are `Note` ids, not the short ones.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum NoteOp {
+    Add(String),
+    Update { id: String, text: String },
+    Forget(String),
+}
+
+/// The change the athlete will see, from the last `propose_change` that
+/// worked.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Proposal {
+    /// As `Change::to_json` writes it.
+    pub json: String,
+    /// What `propose_change` returned.
+    pub preview: String,
+}
+
+/// The tools' state through one turn.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Tools {
+    calls: u8,
+    proposals: u8,
+    proposal: Option<Proposal>,
+    /// The notes as the turn found them.
+    before: Vec<Note>,
+    /// The notes as the tools have left them.
+    notes: CoachMemory,
+    /// Short id and note id, fixed for the turn, so forgetting n1 doesn't
+    /// make n2 the new n1. A new note gets the next short id.
+    aliases: Vec<(String, String)>,
+}
+
+#[derive(Deserialize)]
+struct HistoryArgs {
+    exercise: String,
+    last: Option<i64>,
+}
+
+#[derive(Deserialize)]
+struct TextArgs {
+    text: String,
+}
+
+#[derive(Deserialize)]
+struct IdArgs {
+    id: String,
+}
+
+#[derive(Deserialize)]
+struct RewriteArgs {
+    id: String,
+    text: String,
+}
+
+fn args<T: DeserializeOwned>(arguments: &str, like: &str) -> Result<T, String> {
+    serde_json::from_str(arguments).map_err(|_| format!("Arguments must be JSON like {like}."))
+}
+
+/// Sessions done and left this week, with the exercises left, and the hard
+/// sets so far per muscle.
+fn week_status(d: &AppData, week: Week, date: &dyn Fn(i64) -> String) -> String {
+    let mut out = String::new();
+    if let Some(line) = block_line(d, week) {
+        let _ = writeln!(out, "{line}");
+    }
+    let _ = writeln!(out, "{}", week_line(d, week, date));
+    let left = d.left_this_week(week);
+    if !left.is_empty() {
+        out.push_str("\nSessions left:\n");
+        for s in &left {
+            let _ = writeln!(out, "{}:", s.name);
+            for pe in &s.exercises {
+                let _ = writeln!(out, "{}", exercise_line(pe, d));
+            }
+        }
+    }
+    out.push_str("\nHard sets so far this week against the weekly target, and sessions (target 2), per muscle:\n");
+    muscle_lines(&mut out, d, week.start_ms);
+    out
+}
+
+/// The plan's exercises, each once, in plan order.
+fn plan_exercises(d: &AppData) -> Vec<&'static str> {
+    let mut out: Vec<&'static str> = Vec::new();
+    for pe in d
+        .plan
+        .iter()
+        .flat_map(|p| &p.sessions)
+        .flat_map(|s| &s.exercises)
+    {
+        let n = name(&pe.exercise_id);
+        if !out.contains(&n) {
+            out.push(n);
+        }
+    }
+    out
+}
+
+fn in_the_plan(d: &AppData) -> String {
+    format!("In the plan: {}.", plan_exercises(d).join(", "))
+}
+
+fn exercise_history(
+    d: &AppData,
+    a: HistoryArgs,
+    date: &dyn Fn(i64) -> String,
+) -> Result<String, String> {
+    let ex = find_exercise(&a.exercise)
+        .map_err(|_| format!("Unknown exercise \"{}\". {}", a.exercise, in_the_plan(d)))?;
+    let last = a.last.unwrap_or(5).clamp(1, 10) as usize;
+    let workouts: Vec<String> = d
+        .logs
+        .iter()
+        .rev()
+        .filter_map(|w| {
+            let sets: Vec<String> = w
+                .exercises
+                .iter()
+                .filter(|e| e.planned.exercise_id == ex.id)
+                .flat_map(|e| e.sets.iter().filter(|s| s.done).map(set_text))
+                .collect();
+            (!sets.is_empty()).then(|| {
+                format!(
+                    "- {}, {}: {}",
+                    date(w.started_ms),
+                    w.session_name,
+                    sets.join(", ")
+                )
+            })
+        })
+        .take(last)
+        .collect();
+    let mut lines = if workouts.is_empty() {
+        vec![format!("No workouts with {} logged yet.", ex.name)]
+    } else {
+        let mut l = vec![format!("{}, newest first:", ex.name)];
+        l.extend(workouts);
+        l
+    };
+    let planned: Vec<String> = d
+        .plan
+        .iter()
+        .flat_map(|p| &p.sessions)
+        .flat_map(|s| {
+            s.exercises
+                .iter()
+                .filter(|pe| pe.exercise_id == ex.id)
+                .map(|pe| {
+                    format!(
+                        "Next time in {}: {}",
+                        s.name,
+                        next_target(pe, &d.logs).describe(pe)
+                    )
+                })
+        })
+        .collect();
+    if planned.is_empty() {
+        lines.push(format!(
+            "{} isn't in the plan, so it has no next target.",
+            ex.name
+        ));
+    }
+    lines.extend(planned);
+    Ok(lines.join("\n"))
+}
+
+fn session_list(out: &mut String, label: &str, sessions: &[Session]) {
+    if sessions.is_empty() {
+        let _ = writeln!(out, "{label}: no sessions.");
+        return;
+    }
+    let _ = writeln!(out, "{label}:");
+    for s in sessions {
+        let sets: u32 = s.exercises.iter().map(|pe| u32::from(pe.sets)).sum();
+        let names: Vec<&str> = s.exercises.iter().map(|pe| name(&pe.exercise_id)).collect();
+        let _ = writeln!(
+            out,
+            "- {} ({} min, {sets} sets): {}",
+            s.name,
+            s.minutes(),
+            names.join(", ")
+        );
+    }
+}
+
+/// What the athlete will see: the card's title and summary, Before and
+/// After, and the weekly sets that change.
+fn preview_text(d: &AppData, change: &Change, p: &Preview) -> String {
+    let mut out = String::from(
+        "Proposed. The athlete sees this with an Apply button, and nothing changes until they tap it.\n",
+    );
+    let _ = writeln!(out, "{}\n{}", p.title, p.summary);
+    if let Change::Swap { from, .. } = change {
+        // The exercise that took `from`'s place.
+        let chosen = p
+            .before
+            .iter()
+            .zip(&p.after)
+            .flat_map(|(b, a)| b.exercises.iter().zip(&a.exercises))
+            .find(|(b, _)| b.exercise_id == *from)
+            .map(|(_, a)| a.exercise_id.as_str());
+        let others: Vec<&str> = d
+            .swap_options(from)
+            .into_iter()
+            .filter(|e| Some(e.id) != chosen)
+            .map(|e| e.name)
+            .collect();
+        if !others.is_empty() {
+            let _ = writeln!(
+                out,
+                "Other options for {}: {}.",
+                name(from),
+                others.join(", ")
+            );
+        }
+    }
+    session_list(&mut out, "Before", &p.before);
+    session_list(&mut out, "After", &p.after);
+    if !p.sets.is_empty() {
+        out.push_str("Weekly hard sets that change:\n");
+        for c in &p.sets {
+            let _ = writeln!(
+                out,
+                "- {}: {} → {} (target {})",
+                c.muscle.name(),
+                fmt_sets(c.before),
+                fmt_sets(c.after),
+                fmt_sets(c.target)
+            );
+        }
+    }
+    out
+}
+
+/// Why a change that previews fine would change nothing, and what to set.
+fn nothing_changes(change: &Change, p: &Preview) -> String {
+    let why = match change {
+        Change::Week(_) if p.before.is_empty() => "no sessions are left this week. To add some, set days to how many the athlete can still do".to_string(),
+        Change::Week(_) => {
+            let names: Vec<&str> = p.before.iter().map(|s| s.name.as_str()).collect();
+            format!(
+                "{} left this week ({}), and this keeps them. To have N sessions instead, set days to N",
+                if names.len() == 1 {
+                    "1 session is".to_string()
+                } else {
+                    format!("{} sessions are", names.len())
+                },
+                names.join(", ")
+            )
+        }
+        Change::Plan(_) => "the plan already has these settings. Set only what should differ from the Settings line".into(),
+        Change::Deload => "this week is already the deload week".into(),
+        Change::NewBlock => "this block started this week".into(),
+        Change::Swap { .. } => "the plan stays the same".into(),
+    };
+    format!("This changes nothing: {why}.")
+}
+
+/// For a swap that can't be made: the options for the exercise to replace,
+/// or the plan's exercises when it isn't in the plan.
+fn swap_hint(d: &AppData, args: &Value) -> String {
+    let from = args
+        .get("from")
+        .and_then(Value::as_str)
+        .and_then(|n| find_exercise(n).ok())
+        .filter(|e| plan_exercises(d).contains(&e.name));
+    match from {
+        None => format!(" {}", in_the_plan(d)),
+        Some(e) => {
+            let options: Vec<&str> = d.swap_options(e.id).into_iter().map(|o| o.name).collect();
+            if options.is_empty() {
+                String::new()
+            } else {
+                format!(" Options for {}: {}.", e.name, options.join(", "))
+            }
+        }
+    }
+}
+
+impl Tools {
+    pub fn new(d: &AppData) -> Tools {
+        Tools {
+            calls: 0,
+            proposals: 0,
+            proposal: None,
+            before: d.coach.notes.clone(),
+            notes: CoachMemory {
+                notes: d.coach.notes.clone(),
+                ..CoachMemory::default()
+            },
+            aliases: d
+                .coach
+                .note_aliases()
+                .into_iter()
+                .map(|(alias, n)| (alias, n.id.clone()))
+                .collect(),
+        }
+    }
+
+    /// Tool calls left this turn.
+    pub fn calls_left(&self) -> u8 {
+        MAX_CALLS.saturating_sub(self.calls)
+    }
+
+    pub fn proposal(&self) -> Option<&Proposal> {
+        self.proposal.as_ref()
+    }
+
+    /// Runs one tool call. Either way the text goes back to the model.
+    pub fn run(
+        &mut self,
+        d: &AppData,
+        name: &str,
+        arguments: &str,
+        now_ms: i64,
+        week: Week,
+        date: &dyn Fn(i64) -> String,
+    ) -> Result<String, String> {
+        if self.calls >= MAX_CALLS {
+            return Err(format!(
+                "That's {MAX_CALLS} tool calls, the most in one turn. Answer with what you have."
+            ));
+        }
+        self.calls += 1;
+        let result = match name {
+            "week_status" => Ok(week_status(d, week, date)),
+            "exercise_history" => args(arguments, r#"{"exercise": "Bench Press", "last": 5}"#)
+                .and_then(|a| exercise_history(d, a, date)),
+            "propose_change" => self.propose_change(d, arguments, week),
+            "add_note" => args::<TextArgs>(arguments, r#"{"text": "Left knee sore on squats"}"#)
+                .and_then(|a| self.add_note(&a.text, now_ms)),
+            "update_note" => {
+                args::<RewriteArgs>(arguments, r#"{"id": "n3", "text": "Left knee fine again"}"#)
+                    .and_then(|a| self.update_note(&a.id, &a.text, now_ms))
+            }
+            "forget_note" => args::<IdArgs>(arguments, r#"{"id": "n3"}"#)
+                .and_then(|a| self.forget_note(&a.id, now_ms)),
+            _ => Err(format!("No tool called \"{name}\".")),
+        };
+        result.map(|text| text.trim_end().to_string())
+    }
+
+    fn propose_change(
+        &mut self,
+        d: &AppData,
+        arguments: &str,
+        week: Week,
+    ) -> Result<String, String> {
+        if self.proposals >= MAX_PROPOSALS {
+            return Err(format!(
+                "That's {MAX_PROPOSALS} tries at a change, the most in one turn. Answer with what you have."
+            ));
+        }
+        self.proposals += 1;
+        let raw: Value = serde_json::from_str(arguments).unwrap_or(Value::Null);
+        if !raw.get("change").is_some_and(Value::is_string) {
+            return Err(r#"Arguments must be JSON with "change" set to week, plan, swap, deload or new block, like {"change": "week", "days": 2}."#.into());
+        }
+        let swap = raw.get("change").and_then(Value::as_str) == Some("swap");
+        let cant = |e: String| {
+            let hint = if swap {
+                swap_hint(d, &raw)
+            } else {
+                String::new()
+            };
+            format!("This change can't be made: {e}.{hint}")
+        };
+        let change = parse(arguments).map_err(cant)?;
+        let p = d.preview(&change, week).map_err(cant)?;
+        if !p.changes {
+            return Err(nothing_changes(&change, &p));
+        }
+        let preview = preview_text(d, &change, &p);
+        self.proposal = Some(Proposal {
+            json: change.to_json(),
+            preview: preview.trim_end().to_string(),
+        });
+        Ok(preview)
+    }
+
+    fn short_id(&self, id: &str) -> String {
+        self.aliases
+            .iter()
+            .find(|(_, long)| long == id)
+            .map_or_else(|| id.to_string(), |(alias, _)| alias.clone())
+    }
+
+    fn note_error(&self, e: NoteError, asked: &str) -> String {
+        match e {
+            NoteError::Empty => "The note is empty. Write the fact to keep.".into(),
+            NoteError::TooLong => {
+                format!("Notes hold at most {NOTE_CHARS} characters. Shorten it.")
+            }
+            NoteError::Duplicate(id) => format!("Already saved as {}.", self.short_id(&id)),
+            NoteError::Full => format!(
+                "There are {MAX_NOTES} notes already, the most allowed. Forget or update one first."
+            ),
+            NoteError::Unknown => {
+                let live: Vec<&str> = self
+                    .aliases
+                    .iter()
+                    .filter(|(_, id)| self.notes.live_notes().any(|n| &n.id == id))
+                    .map(|(alias, _)| alias.as_str())
+                    .collect();
+                if live.is_empty() {
+                    format!("Unknown note id \"{asked}\". There are no notes.")
+                } else {
+                    format!(
+                        "Unknown note id \"{asked}\". Note ids: {}.",
+                        live.join(", ")
+                    )
+                }
+            }
+        }
+    }
+
+    /// The note id behind a short id, if the note is still in force.
+    fn note_id(&self, short: &str) -> Option<String> {
+        let short = short.trim().trim_matches(['[', ']']).to_ascii_lowercase();
+        self.aliases
+            .iter()
+            .find(|(alias, _)| *alias == short)
+            .map(|(_, id)| id.clone())
+            .filter(|id| self.notes.live_notes().any(|n| &n.id == id))
+    }
+
+    fn add_note(&mut self, text: &str, now_ms: i64) -> Result<String, String> {
+        let next = format!("n{}", self.aliases.len() + 1);
+        // A placeholder id: the app names the note when it saves it.
+        let mut new_id = || format!("new {next}");
+        match self.notes.add_note(text, now_ms, &mut new_id) {
+            Ok(id) => {
+                self.aliases.push((next.clone(), id));
+                Ok(format!("Saved as {next}."))
+            }
+            Err(e) => Err(self.note_error(e, text)),
+        }
+    }
+
+    fn update_note(&mut self, short: &str, text: &str, now_ms: i64) -> Result<String, String> {
+        let Some(id) = self.note_id(short) else {
+            return Err(self.note_error(NoteError::Unknown, short));
+        };
+        match self.notes.update_note(&id, text, now_ms) {
+            Ok(()) => Ok(format!("Updated {}.", self.short_id(&id))),
+            Err(e) => Err(self.note_error(e, short)),
+        }
+    }
+
+    fn forget_note(&mut self, short: &str, now_ms: i64) -> Result<String, String> {
+        let Some(id) = self.note_id(short) else {
+            return Err(self.note_error(NoteError::Unknown, short));
+        };
+        self.notes.forget_note(&id, now_ms);
+        Ok(format!("Forgot {}.", self.short_id(&id)))
+    }
+
+    /// The note changes to make when the turn finishes: what differs between
+    /// the notes as the turn found them and as the tools left them.
+    pub fn note_ops(&self) -> Vec<NoteOp> {
+        self.notes
+            .notes
+            .iter()
+            .filter_map(|n| match self.before.iter().find(|b| b.id == n.id) {
+                None if !n.deleted => Some(NoteOp::Add(n.text.clone())),
+                Some(b) if n.deleted && !b.deleted => Some(NoteOp::Forget(n.id.clone())),
+                Some(b) if !n.deleted && n.text != b.text => Some(NoteOp::Update {
+                    id: n.id.clone(),
+                    text: n.text.clone(),
+                }),
+                _ => None,
+            })
+            .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::change::{Change, Tweak};
+    use crate::memory::Note;
+    use crate::testkit::{NOW, athlete, date, week};
+
+    fn run(t: &mut Tools, d: &AppData, name: &str, args: &str) -> Result<String, String> {
+        t.run(d, name, args, NOW, week(), &date)
+    }
+
+    fn once(d: &AppData, name: &str, args: &str) -> Result<String, String> {
+        run(&mut Tools::new(d), d, name, args)
+    }
+
+    #[test]
+    fn week_status_gives_the_block_week_the_sessions_left_and_the_sets_per_muscle() {
+        let d = athlete(3, 1);
+        let s = once(&d, "week_status", "{}").unwrap();
+        for part in [
+            "Training block: week 4 of 6; week 6 is the deload.\n",
+            "This week, since Monday: done Upper A (7 Dec 2026); left Lower A, Upper B, Lower B.\n",
+            "\nSessions left:\nLower A:\n- Back Squat: 3×6–10, RIR 1–3, rest 2:00 [next: 70 kg × 9]\n",
+            "\nUpper B:\n- ",
+            "\nHard sets so far this week against the weekly target, and sessions (target 2), per muscle:\n",
+            "- Quads: 0 of 10 sets, 0 sessions\n",
+        ] {
+            assert!(s.contains(part), "lacks {part:?}:\n{s}");
+        }
+        assert_eq!(once(&d, "week_status", ""), Ok(s), "arguments are ignored");
+    }
+
+    #[test]
+    fn week_status_shows_a_changed_weeks_own_sessions() {
+        let mut d = athlete(3, 1);
+        let two = Change::Week(Tweak {
+            days: Some(2),
+            ..Tweak::default()
+        });
+        d.apply_change(&two, week()).unwrap();
+        let s = once(&d, "week_status", "{}").unwrap();
+        assert!(
+            s.contains("This week, since Monday (changed for this week only): done Upper A (7 Dec 2026); left Full Body A, Full Body B.\n"),
+            "{s}"
+        );
+        assert!(s.contains("\nSessions left:\nFull Body A:\n- "), "{s}");
+    }
+
+    #[test]
+    fn exercise_history_gives_the_sets_newest_first_then_the_next_target_and_why() {
+        let d = athlete(3, 2);
+        let sets = "70 kg x 8 (2 in reserve), 70 kg x 8 (2 in reserve), 70 kg x 8 (2 in reserve)";
+        assert_eq!(
+            once(
+                &d,
+                "exercise_history",
+                r#"{"exercise":"Back Squat","last":2}"#
+            ),
+            Ok(format!(
+                "Back Squat, newest first:\n- 8 Dec 2026, Lower A: {sets}\n- 1 Dec 2026, Lower A: {sets}\nNext time in Lower A: Target: 70 kg × 9, one more rep than last time."
+            ))
+        );
+    }
+
+    #[test]
+    fn exercise_history_keeps_last_between_1_and_10() {
+        let d = athlete(3, 2);
+        let workouts = |args: &str| {
+            let s = once(&d, "exercise_history", args).unwrap();
+            s.lines().filter(|l| l.starts_with("- ")).count()
+        };
+        assert_eq!(workouts(r#"{"exercise":"Back Squat","last":0}"#), 1);
+        assert_eq!(workouts(r#"{"exercise":"Back Squat","last":99}"#), 4);
+        assert_eq!(workouts(r#"{"exercise":"Back Squat"}"#), 4);
+    }
+
+    #[test]
+    fn exercise_history_reads_names_loosely_and_lists_the_plan_on_a_miss() {
+        let d = athlete(3, 2);
+        let s = once(&d, "exercise_history", r#"{"exercise":"back squats"}"#).unwrap();
+        assert!(
+            s.starts_with("Back Squat, newest first:\n- 8 Dec 2026"),
+            "{s}"
+        );
+        let miss = once(&d, "exercise_history", r#"{"exercise":"Zercher Squat"}"#).unwrap_err();
+        assert!(
+            miss.starts_with(
+                "Unknown exercise \"Zercher Squat\". In the plan: Bench Press, Lat Pulldown, "
+            ),
+            "{miss}"
+        );
+        assert!(
+            miss.contains(", Back Squat, ") && miss.ends_with('.'),
+            "{miss}"
+        );
+        assert_eq!(
+            once(&d, "exercise_history", r#"{"name":"Bench Press"}"#),
+            Err(r#"Arguments must be JSON like {"exercise": "Bench Press", "last": 5}."#.into())
+        );
+    }
+
+    #[test]
+    fn exercise_history_without_workouts_or_outside_the_plan() {
+        let d = athlete(0, 0);
+        assert_eq!(
+            once(&d, "exercise_history", r#"{"exercise":"Back Squat"}"#),
+            Ok("No workouts with Back Squat logged yet.\nNext time in Lower A: First time: pick a weight you can lift 6–10 times with 1–3 reps left in reserve.".into())
+        );
+        assert_eq!(
+            once(&d, "exercise_history", r#"{"exercise":"Cable Fly"}"#),
+            Ok("No workouts with Cable Fly logged yet.\nCable Fly isn't in the plan, so it has no next target.".into())
+        );
+    }
+
+    #[test]
+    fn propose_change_returns_what_the_athlete_will_see_and_keeps_it() {
+        let d = athlete(3, 1);
+        let mut t = Tools::new(&d);
+        let s = run(
+            &mut t,
+            &d,
+            "propose_change",
+            r#"{"change":"week","days":2}"#,
+        )
+        .unwrap();
+        for part in [
+            "Proposed. The athlete sees this with an Apply button, and nothing changes until they tap it.\n\
+             Change this week\n\
+             For the rest of this week: 2 sessions instead of 3. Your usual plan comes back next week.\n\
+             Before:\n- Lower A (",
+            " sets): Back Squat, Romanian Deadlift, Seated Leg Curl, Barbell Hip Thrust, Leg Extension, Standing Calf Raise, Cable Crunch\n",
+            "\nAfter:\n- Full Body A (",
+            "\nWeekly hard sets that change:\n- ",
+        ] {
+            assert!(s.contains(part), "lacks {part:?}:\n{s}");
+        }
+        assert_eq!(
+            t.proposal(),
+            Some(&Proposal {
+                json: r#"{"change":"week","days":2}"#.into(),
+                preview: s,
+            })
+        );
+    }
+
+    #[test]
+    fn a_swap_names_the_other_options() {
+        let d = athlete(3, 1);
+        let s = once(
+            &d,
+            "propose_change",
+            r#"{"change":"swap","from":"Back Squat","to":"Leg Press"}"#,
+        )
+        .unwrap();
+        assert!(
+            s.contains("\nLeg Press instead of Back Squat in every session, and in plans made later.\nOther options for Back Squat: "),
+            "{s}"
+        );
+        let others = s.lines().find(|l| l.starts_with("Other options")).unwrap();
+        assert!(!others.contains("Leg Press"), "{others}");
+        let s = once(
+            &d,
+            "propose_change",
+            r#"{"change":"swap","from":"Back Squat","to":"Hack Squat"}"#,
+        )
+        .unwrap();
+        let others = s.lines().find(|l| l.starts_with("Other options")).unwrap();
+        assert!(
+            others.contains("Leg Press") && !others.contains("Hack Squat"),
+            "only the one chosen is left out, even if another is in the plan already: {others}"
+        );
+    }
+
+    #[test]
+    fn a_change_that_changes_nothing_says_what_to_set_instead() {
+        let mut d = athlete(3, 1);
+        let mut t = Tools::new(&d);
+        let mut nothing = |d: &AppData, args: &str| run(&mut t, d, "propose_change", args);
+        assert_eq!(
+            nothing(&d, r#"{"change":"week","days":3}"#),
+            Err("This changes nothing: 3 sessions are left this week (Lower A, Upper B, Lower B), and this keeps them. To have N sessions instead, set days to N.".into())
+        );
+        assert_eq!(
+            nothing(&d, r#"{"change":"plan","days":4}"#),
+            Err("This changes nothing: the plan already has these settings. Set only what should differ from the Settings line.".into())
+        );
+        d.plan.as_mut().unwrap().start_week = week().number - 5;
+        assert_eq!(
+            nothing(&d, r#"{"change":"deload"}"#),
+            Err("This changes nothing: this week is already the deload week.".into())
+        );
+        let mut d = athlete(3, 1);
+        d.plan.as_mut().unwrap().start_week = week().number;
+        let mut t = Tools::new(&d);
+        assert_eq!(
+            run(&mut t, &d, "propose_change", r#"{"change":"new block"}"#),
+            Err("This changes nothing: this block started this week.".into())
+        );
+        assert_eq!(t.proposal(), None);
+    }
+
+    #[test]
+    fn a_change_that_cant_be_made_names_the_fix_and_the_options() {
+        let d = athlete(3, 1);
+        let fails = |args: &str| once(&d, "propose_change", args).unwrap_err();
+        assert_eq!(
+            fails(r#"{"change":"week","days":9}"#),
+            "This change can't be made: days must be 1 to 6."
+        );
+        assert_eq!(
+            fails(r#"{"days":2}"#),
+            r#"Arguments must be JSON with "change" set to week, plan, swap, deload or new block, like {"change": "week", "days": 2}."#
+        );
+        let e = fails(r#"{"change":"swap","from":"Back Squat","to":"Pec Deck"}"#);
+        assert!(
+            e.starts_with("This change can't be made: Pec Deck can't stand in for Back Squat with your equipment and joints. Options for Back Squat: "),
+            "{e}"
+        );
+        assert!(e.contains("Leg Press"), "{e}");
+        let in_plan = ". In the plan: Bench Press, Lat Pulldown, ";
+        let e = fails(r#"{"change":"swap","from":"Cable Fly","to":"Bench Press"}"#);
+        assert!(
+            e.starts_with(&format!(
+                "This change can't be made: Cable Fly isn't in your plan{in_plan}"
+            )),
+            "{e}"
+        );
+        let e = fails(r#"{"change":"swap","from":"Zercher Squat"}"#);
+        assert!(
+            e.starts_with(&format!("This change can't be made: it names an unknown exercise, \"Zercher Squat\"{in_plan}")),
+            "{e}"
+        );
+    }
+
+    #[test]
+    fn the_last_change_that_worked_is_the_one_the_athlete_sees() {
+        let d = athlete(3, 1);
+        let mut t = Tools::new(&d);
+        let kept = |t: &Tools| t.proposal().map(|p| p.json.clone());
+        run(
+            &mut t,
+            &d,
+            "propose_change",
+            r#"{"change":"week","days":2}"#,
+        )
+        .unwrap();
+        run(
+            &mut t,
+            &d,
+            "propose_change",
+            r#"{"change":"week","days":9}"#,
+        )
+        .unwrap_err();
+        assert_eq!(kept(&t).as_deref(), Some(r#"{"change":"week","days":2}"#));
+        run(&mut t, &d, "propose_change", r#"{"change":"deload"}"#).unwrap();
+        assert_eq!(kept(&t).as_deref(), Some(r#"{"change":"deload"}"#));
+    }
+
+    #[test]
+    fn a_turn_allows_6_tool_calls_and_3_changes() {
+        let d = athlete(3, 1);
+        let mut t = Tools::new(&d);
+        assert_eq!(t.calls_left(), 6);
+        for _ in 0..3 {
+            run(&mut t, &d, "propose_change", r#"{"change":"deload"}"#).unwrap();
+        }
+        assert_eq!(
+            run(&mut t, &d, "propose_change", r#"{"change":"deload"}"#),
+            Err(
+                "That's 3 tries at a change, the most in one turn. Answer with what you have."
+                    .into()
+            )
+        );
+        assert_eq!(t.calls_left(), 2);
+        run(&mut t, &d, "week_status", "{}").unwrap();
+        assert_eq!(
+            run(&mut t, &d, "dance", "{}"),
+            Err("No tool called \"dance\".".into())
+        );
+        assert_eq!(t.calls_left(), 0);
+        assert_eq!(
+            run(&mut t, &d, "week_status", "{}"),
+            Err("That's 6 tool calls, the most in one turn. Answer with what you have.".into())
+        );
+        assert_eq!(t.calls_left(), 0);
+    }
+
+    fn with_notes(texts: &[&str]) -> AppData {
+        let mut d = athlete(0, 0);
+        for (i, text) in texts.iter().enumerate() {
+            d.coach.notes.push(Note {
+                id: format!("id{i}"),
+                text: (*text).into(),
+                updated_ms: 0,
+                deleted: false,
+            });
+        }
+        d
+    }
+
+    #[test]
+    fn a_new_note_gets_the_next_short_id_and_is_saved_when_the_turn_ends() {
+        let d = with_notes(&["Left knee sore on squats"]);
+        let mut t = Tools::new(&d);
+        assert_eq!(
+            run(
+                &mut t,
+                &d,
+                "add_note",
+                r#"{"text":" Trains at home on Sundays "}"#
+            ),
+            Ok("Saved as n2.".into())
+        );
+        assert_eq!(d.coach.live_notes().count(), 1, "nothing saved yet");
+        assert_eq!(
+            t.note_ops(),
+            [NoteOp::Add("Trains at home on Sundays".into())]
+        );
+    }
+
+    #[test]
+    fn a_note_that_cant_be_saved_says_why() {
+        let d = with_notes(&["Left knee sore on squats"]);
+        let add = |text: &str| {
+            once(
+                &d,
+                "add_note",
+                &serde_json::json!({ "text": text }).to_string(),
+            )
+        };
+        assert_eq!(
+            add("  "),
+            Err("The note is empty. Write the fact to keep.".into())
+        );
+        assert_eq!(
+            add(&"x".repeat(201)),
+            Err("Notes hold at most 200 characters. Shorten it.".into())
+        );
+        assert_eq!(
+            add("Left knee sore on squats"),
+            Err("Already saved as n1.".into())
+        );
+        let full: Vec<String> = (0..40).map(|i| format!("Fact {i}")).collect();
+        let d = with_notes(&full.iter().map(String::as_str).collect::<Vec<_>>());
+        assert_eq!(
+            once(&d, "add_note", r#"{"text":"One more"}"#),
+            Err("There are 40 notes already, the most allowed. Forget or update one first.".into())
+        );
+        assert_eq!(
+            once(&d, "add_note", r#"{"note":"One more"}"#),
+            Err(r#"Arguments must be JSON like {"text": "Left knee sore on squats"}."#.into())
+        );
+    }
+
+    #[test]
+    fn update_and_forget_take_the_short_ids_and_list_them_when_one_is_unknown() {
+        let d = with_notes(&["Left knee sore on squats", "Trains at home on Sundays"]);
+        let mut t = Tools::new(&d);
+        assert_eq!(
+            run(
+                &mut t,
+                &d,
+                "update_note",
+                r#"{"id":"n1","text":"Left knee fine again"}"#
+            ),
+            Ok("Updated n1.".into())
+        );
+        assert_eq!(
+            run(&mut t, &d, "forget_note", r#"{"id":"[N2]"}"#),
+            Ok("Forgot n2.".into())
+        );
+        assert_eq!(
+            run(&mut t, &d, "forget_note", r#"{"id":"n2"}"#),
+            Err("Unknown note id \"n2\". Note ids: n1.".into())
+        );
+        assert_eq!(
+            run(&mut t, &d, "update_note", r#"{"id":"n9","text":"x"}"#),
+            Err("Unknown note id \"n9\". Note ids: n1.".into())
+        );
+        assert_eq!(
+            t.note_ops(),
+            [
+                NoteOp::Update {
+                    id: "id0".into(),
+                    text: "Left knee fine again".into()
+                },
+                NoteOp::Forget("id1".into()),
+            ]
+        );
+        assert_eq!(
+            once(&athlete(0, 0), "forget_note", r#"{"id":"n1"}"#),
+            Err("Unknown note id \"n1\". There are no notes.".into())
+        );
+        assert_eq!(
+            once(&d, "update_note", r#"{"id":"n1"}"#),
+            Err(
+                r#"Arguments must be JSON like {"id": "n3", "text": "Left knee fine again"}."#
+                    .into()
+            )
+        );
+    }
+
+    #[test]
+    fn short_ids_stay_fixed_for_the_turn_and_note_ops_net_out() {
+        let d = with_notes(&["A", "B", "C"]);
+        let mut t = Tools::new(&d);
+        let mut call = |name: &str, args: &str| run(&mut t, &d, name, args);
+        call("forget_note", r#"{"id":"n1"}"#).unwrap();
+        assert_eq!(
+            call("update_note", r#"{"id":"n3","text":"C2"}"#),
+            Ok("Updated n3.".into())
+        );
+        assert_eq!(
+            call("add_note", r#"{"text":"D"}"#),
+            Ok("Saved as n4.".into())
+        );
+        assert_eq!(
+            call("update_note", r#"{"id":"n4","text":"D2"}"#),
+            Ok("Updated n4.".into())
+        );
+        assert_eq!(
+            call("add_note", r#"{"text":"E"}"#),
+            Ok("Saved as n5.".into())
+        );
+        assert_eq!(
+            call("forget_note", r#"{"id":"n5"}"#),
+            Ok("Forgot n5.".into())
+        );
+        assert_eq!(
+            t.note_ops(),
+            [
+                NoteOp::Forget("id0".into()),
+                NoteOp::Update {
+                    id: "id2".into(),
+                    text: "C2".into()
+                },
+                NoteOp::Add("D2".into()),
+            ]
+        );
+    }
+
+    #[test]
+    fn the_tools_state_survives_a_round_trip_through_json() {
+        let d = with_notes(&["A"]);
+        let mut t = Tools::new(&d);
+        run(&mut t, &d, "add_note", r#"{"text":"B"}"#).unwrap();
+        run(&mut t, &d, "propose_change", r#"{"change":"deload"}"#).unwrap();
+        let back: Tools = serde_json::from_str(&serde_json::to_string(&t).unwrap()).unwrap();
+        assert_eq!(back, t);
+    }
+}

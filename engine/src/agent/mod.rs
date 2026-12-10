@@ -4,6 +4,7 @@
 //! makes one model call per step (worker/src/agent.js).
 
 pub mod card;
+pub mod tools;
 
 /// What the athlete's message is about. Each has its own prompt and tools on
 /// the Worker, and review and check-in add to the athlete card.
