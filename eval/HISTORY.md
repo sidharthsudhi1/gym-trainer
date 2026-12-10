@@ -14,3 +14,4 @@
 | 2026-12-10 | 83f5b04 | scenarios, /coach | deepseek-ai/DeepSeek-V4-Flash | 18/25 passed every run; critical 9/14; runs 64/75 | 1.1 s, 1.8 s | – | – | eval/results/2026-12-10T04-58-19.157Z.json |
 | 2026-12-10 | 83f5b04 | scenarios, /agent | deepseek-ai/DeepSeek-V4-Flash-0731 | 20/25 passed every run; critical 11/14; runs 66/75 | 6.1 s, 10.8 s | 4, 6 | 0.040¢ | eval/results/2026-12-10T05-06-49.983Z.json |
 | 2026-12-10 | 83f5b04 | router | deepseek-ai/DeepSeek-V4-Flash-0731 | 126/144 right (88%); change or not 138/144 (96%) | 1.1 s, 1.9 s | 1, 1 | 0.001¢ | eval/results/2026-12-10T05-09-54.174Z.json |
+| 2026-12-10 | a0e97bc | scenarios, /agent, rejudged | deepseek-ai/DeepSeek-V4-Flash-0731 | 18/25 passed every run; critical 11/14; runs 62/75 | 6.1 s, 10.8 s | 4, 6 | 0.040¢ | eval/results/2026-12-10T05-22-17.038Z.json |
