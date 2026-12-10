@@ -54,7 +54,7 @@ fn dose(pe: &PlannedExercise) -> String {
     )
 }
 
-fn name(id: &str) -> &'static str {
+pub(crate) fn name(id: &str) -> &'static str {
     exercise(id).map_or("Unknown exercise", |e| e.name)
 }
 
@@ -138,7 +138,7 @@ fn swap_options(out: &mut String, d: &AppData) {
     }
 }
 
-fn workout_lines(out: &mut String, w: &WorkoutLog, date: &dyn Fn(i64) -> String) {
+pub(crate) fn workout_lines(out: &mut String, w: &WorkoutLog, date: &dyn Fn(i64) -> String) {
     let _ = writeln!(
         out,
         "{}, {}{}:",
@@ -202,10 +202,14 @@ fn workout_lines(out: &mut String, w: &WorkoutLog, date: &dyn Fn(i64) -> String)
     }
 }
 
-/// The athlete's data for the coach. `week` is this local week, and `date`
-/// formats a timestamp in local time.
-pub fn context(d: &AppData, now_ms: i64, week: Week, date: &dyn Fn(i64) -> String) -> String {
-    let mut out = String::new();
+/// Today's date, the settings and the training block.
+pub(crate) fn header(
+    out: &mut String,
+    d: &AppData,
+    now_ms: i64,
+    week: Week,
+    date: &dyn Fn(i64) -> String,
+) {
     let s = &d.settings;
     let goal = match s.goal {
         Goal::Hypertrophy => "build muscle",
@@ -247,6 +251,61 @@ pub fn context(d: &AppData, now_ms: i64, week: Week, date: &dyn Fn(i64) -> Strin
             }
         );
     }
+}
+
+/// The workouts of the last 7 days, and per muscle the hard sets against
+/// the weekly target and the sessions against 2.
+pub(crate) fn last_7_days(out: &mut String, d: &AppData, now_ms: i64) {
+    let since = now_ms - 7 * DAY_MS;
+    let week: Vec<&WorkoutLog> = d.logs.iter().filter(|w| w.started_ms >= since).collect();
+    let volume = logged_volume(&d.logs, since);
+    let _ = writeln!(
+        out,
+        "\n## Last 7 days\n{} workouts. Hard sets against the weekly target, and sessions (target 2), per muscle:",
+        week.len()
+    );
+    for m in Muscle::ALL {
+        // A session counts for a muscle when it got at least one full set.
+        let sessions = week
+            .iter()
+            .filter(|w| sets(&logged_volume(std::slice::from_ref(*w), 0), m) >= 1.0)
+            .count();
+        let _ = writeln!(
+            out,
+            "- {}: {} of {} sets, {sessions} sessions",
+            m.name(),
+            fmt_sets(sets(&volume, m)),
+            fmt_sets(d.settings.target(m))
+        );
+    }
+}
+
+/// The latest body measurements, oldest first, when there are any.
+pub(crate) fn body(out: &mut String, d: &AppData, date: &dyn Fn(i64) -> String) {
+    let body: Vec<String> = Measure::ALL
+        .iter()
+        .filter_map(|&m| {
+            let entries = series(&d.body, m);
+            let recent = &entries[entries.len().saturating_sub(BODY_ENTRIES)..];
+            (!recent.is_empty()).then(|| {
+                let values: Vec<String> = recent
+                    .iter()
+                    .map(|e| format!("{} {} ({})", fmt_kg(e.value), m.unit(), date(e.at_ms)))
+                    .collect();
+                format!("- {}: {}", m.name(), values.join(", "))
+            })
+        })
+        .collect();
+    if !body.is_empty() {
+        let _ = writeln!(out, "\n## Body, oldest first\n{}", body.join("\n"));
+    }
+}
+
+/// The athlete's data for the coach. `week` is this local week, and `date`
+/// formats a timestamp in local time.
+pub fn context(d: &AppData, now_ms: i64, week: Week, date: &dyn Fn(i64) -> String) -> String {
+    let mut out = String::new();
+    header(&mut out, d, now_ms, week, date);
     let mut notes = d.coach.live_notes().peekable();
     if notes.peek().is_some() {
         out.push_str("\n## Coach notes from earlier chats (lasting facts, date last updated)\n");
@@ -276,46 +335,9 @@ pub fn context(d: &AppData, now_ms: i64, week: Week, date: &dyn Fn(i64) -> Strin
         }
     }
 
-    let since = now_ms - 7 * DAY_MS;
-    let week: Vec<&WorkoutLog> = d.logs.iter().filter(|w| w.started_ms >= since).collect();
-    let volume = logged_volume(&d.logs, since);
-    let _ = writeln!(
-        out,
-        "\n## Last 7 days\n{} workouts. Hard sets against the weekly target, and sessions (target 2), per muscle:",
-        week.len()
-    );
-    for m in Muscle::ALL {
-        // A session counts for a muscle when it got at least one full set.
-        let sessions = week
-            .iter()
-            .filter(|w| sets(&logged_volume(std::slice::from_ref(*w), 0), m) >= 1.0)
-            .count();
-        let _ = writeln!(
-            out,
-            "- {}: {} of {} sets, {sessions} sessions",
-            m.name(),
-            fmt_sets(sets(&volume, m)),
-            fmt_sets(s.target(m))
-        );
-    }
+    last_7_days(&mut out, d, now_ms);
 
-    let body: Vec<String> = Measure::ALL
-        .iter()
-        .filter_map(|&m| {
-            let entries = series(&d.body, m);
-            let recent = &entries[entries.len().saturating_sub(BODY_ENTRIES)..];
-            (!recent.is_empty()).then(|| {
-                let values: Vec<String> = recent
-                    .iter()
-                    .map(|e| format!("{} {} ({})", fmt_kg(e.value), m.unit(), date(e.at_ms)))
-                    .collect();
-                format!("- {}: {}", m.name(), values.join(", "))
-            })
-        })
-        .collect();
-    if !body.is_empty() {
-        let _ = writeln!(out, "\n## Body, oldest first\n{}", body.join("\n"));
-    }
+    body(&mut out, d, date);
 
     let _ = writeln!(
         out,
