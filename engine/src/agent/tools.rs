@@ -399,7 +399,17 @@ impl Tools {
             json: change.to_json(),
             preview: preview.trim_end().to_string(),
         });
-        Ok(preview)
+        if !matches!(change, Change::Week(_)) {
+            return Ok(preview);
+        }
+        // Athletes often give the week's total, but days counts the sessions
+        // left, so the model sees the total its days make.
+        let (done, left) = (d.done_this_week(week), p.after.len());
+        let total = done + left;
+        let noun = if total == 1 { "session" } else { "sessions" };
+        Ok(format!(
+            "{preview}This week with this change: {done} done and {left} left, {total} {noun} in total."
+        ))
     }
 
     fn short_id(&self, id: &str) -> String {
@@ -634,13 +644,33 @@ mod tests {
         ] {
             assert!(s.contains(part), "lacks {part:?}:\n{s}");
         }
+        // The last line is for the model only; the card the checker sees stops before it.
+        let (card, total) = s.rsplit_once('\n').unwrap();
+        assert_eq!(
+            total,
+            "This week with this change: 1 done and 2 left, 3 sessions in total."
+        );
         assert_eq!(
             t.proposal(),
             Some(&Proposal {
                 json: r#"{"change":"week","days":2}"#.into(),
-                preview: s,
+                preview: card.to_string(),
             })
         );
+    }
+
+    #[test]
+    fn a_week_change_gives_the_week_s_total() {
+        // "One extra session, five in total" with 1 done is days 4. The total
+        // shows the model when it took the athlete's total for days.
+        let d = athlete(3, 1);
+        let s = once(&d, "propose_change", r#"{"change":"week","days":5}"#).unwrap();
+        assert!(
+            s.ends_with("\nThis week with this change: 1 done and 5 left, 6 sessions in total."),
+            "{s}"
+        );
+        let plan = once(&d, "propose_change", r#"{"change":"plan","days":3}"#).unwrap();
+        assert!(!plan.contains("in total"), "{plan}");
     }
 
     #[test]
