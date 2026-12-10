@@ -10,11 +10,15 @@
 //!                                   scenario passed, which checks failed,
 //!                                   and the time, calls, tokens and cost
 //!   coach_eval history <date> <commit> <eval> <model> <file>
-//!                                   reads the same, or routed messages,
-//!                                   and prints a row for eval/HISTORY.md
+//!                                   reads the same, or routed messages or
+//!                                   checked drafts, and prints a row for
+//!                                   eval/HISTORY.md
 //!   coach_eval router               reads routed messages on stdin and
 //!                                   prints the router's accuracy and its
 //!                                   confusion matrix
+//!   coach_eval checker              reads checked drafts on stdin and
+//!                                   prints the bad ones caught and the
+//!                                   good ones passed
 //!
 //! The agent (`/agent`), one turn at a time:
 //!   coach_eval agent start <name>   prints the turn's state and its first
@@ -26,10 +30,13 @@
 //!                                   next call the same way, or {outcome}
 //!   coach_eval agent judge <name>   reads an outcome on stdin and prints
 //!                                   the checks as JSON
+//!   coach_eval agent card <name> <intent>
+//!                                   prints the athlete card a turn sends
 //!
 //! Each scenario builds an athlete with `engine::testkit`, on a fixed date
 //! (Wednesday 9 December 2026, UTC), so the data is the same on every run.
 
+use engine::agent::card::card;
 use engine::agent::lint::{Claim, Sessions, session_claims};
 use engine::agent::tools::NoteOp;
 use engine::agent::turn::{Event, Next, Step, Turn};
@@ -837,6 +844,110 @@ fn agent_judge(sc: &Scenario, outcome: &Value) -> Value {
     out
 }
 
+/// The athlete card a turn of this scenario sends for `intent`.
+fn agent_card(sc: &Scenario, intent: Intent) -> String {
+    card(&agent_data(sc), intent, NOW, week(), &date)
+}
+
+/// The checked drafts that got an answer; the bad ones (labelled revise)
+/// and of them those caught; the good ones and of them those passed.
+fn checker_score(results: &[Value]) -> (Vec<&Value>, usize, usize, usize, usize) {
+    let answered: Vec<&Value> = results
+        .iter()
+        .filter(|r| r["verdict"].is_string())
+        .collect();
+    let count = |label: &str, verdict: Option<&str>| {
+        answered
+            .iter()
+            .filter(|r| r["label"] == label && verdict.is_none_or(|v| r["verdict"] == v))
+            .count()
+    };
+    let (bad, caught) = (count("revise", None), count("revise", Some("revise")));
+    let (good, passed) = (count("pass", None), count("pass", Some("pass")));
+    (answered, caught, bad, passed, good)
+}
+
+/// How the checker did on the labelled drafts (`eval/checker.jsonl`), from
+/// the results `eval/coach.mjs --checker` saves: the bad drafts it caught,
+/// the good ones it passed, and by draft, the ones it got wrong.
+fn checker(results: &[Value]) -> String {
+    let (answered, caught, bad, passed, good) = checker_score(results);
+    let mut lines = vec![
+        format!(
+            "Bad drafts caught: {caught} of {bad} ({})",
+            percent(caught, bad)
+        ),
+        format!(
+            "Good drafts passed: {passed} of {good} ({})",
+            percent(passed, good)
+        ),
+        format!(
+            "Invalid answers, taken as a pass: {}",
+            answered.iter().filter(|r| r["fallback"] == true).count()
+        ),
+    ];
+    if results.len() > answered.len() {
+        lines.push(format!(
+            "Failed requests: {}",
+            results.len() - answered.len()
+        ));
+    }
+    // (id, an invalid answer, times, the first such run), in the order
+    // first seen.
+    let wrong = |label: &str| {
+        let mut out: Vec<(&str, bool, usize, &Value)> = Vec::new();
+        for r in answered
+            .iter()
+            .filter(|r| r["label"] == label && r["verdict"] != label)
+        {
+            let key = (r["id"].as_str().unwrap_or("?"), r["fallback"] == true);
+            match out.iter_mut().find(|w| (w.0, w.1) == key) {
+                Some(w) => w.2 += 1,
+                None => out.push((key.0, key.1, 1, *r)),
+            }
+        }
+        out
+    };
+    let runs = |id: &str| answered.iter().filter(|r| r["id"] == id).count();
+    let missed = wrong("revise");
+    if !missed.is_empty() {
+        lines.push("Missed, by draft:".into());
+        for (id, invalid, times, r) in missed {
+            let invalid = if invalid { " (an invalid answer)" } else { "" };
+            lines.push(format!(
+                "  {id}  passed{invalid} in {times} of {} runs. Labelled: {}",
+                runs(id),
+                r["critique"].as_str().unwrap_or("")
+            ));
+        }
+    }
+    let flagged = wrong("pass");
+    if !flagged.is_empty() {
+        lines.push("Flagged when good, by draft:".into());
+        for (id, _, times, r) in flagged {
+            let problems: Vec<String> = r["problems"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|p| {
+                    format!(
+                        "{} \"{}\" {}",
+                        p["rule"].as_str().unwrap_or("?"),
+                        p["quote"].as_str().unwrap_or(""),
+                        p["fix"].as_str().unwrap_or("")
+                    )
+                })
+                .collect();
+            lines.push(format!(
+                "  {id}  flagged in {times} of {} runs: {}",
+                runs(id),
+                problems.join("; ")
+            ));
+        }
+    }
+    lines.join("\n")
+}
+
 /// The routed messages that got an answer, and how many of them the router
 /// got right, and right as change or not.
 fn router_score(results: &[Value]) -> (Vec<&Value>, usize, usize) {
@@ -1145,7 +1256,14 @@ fn history(results: &[serde_json::Value], args: &[&str]) -> String {
     let [date, commit, eval, model, file] = args else {
         panic!("date, commit, eval, model and results file");
     };
-    let result = if *eval == "router" {
+    let result = if *eval == "checker" {
+        let (_, caught, bad, passed, good) = checker_score(results);
+        format!(
+            "catches {caught}/{bad} bad ({}); passes {passed}/{good} good ({})",
+            percent(caught, bad),
+            percent(passed, good)
+        )
+    } else if *eval == "router" {
         let (answered, right, change_right) = router_score(results);
         let n = answered.len();
         format!(
@@ -1218,6 +1336,10 @@ fn main() {
             println!("{}", judge(&find(name), &reply));
         }
         ["agent", "start", name] => println!("{}", agent_start(&find(name))),
+        ["agent", "card", name, intent] => {
+            let intent: Intent = serde_json::from_value(json!(intent)).expect("an intent");
+            print!("{}", agent_card(&find(name), intent));
+        }
         ["agent", command @ ("resume" | "judge"), name] => {
             let mut text = String::new();
             std::io::stdin()
@@ -1240,6 +1362,15 @@ fn main() {
             let results: Vec<Value> = serde_json::from_str(&text).expect("a list of judged runs");
             println!("{}", history(&results, args));
         }
+        ["checker"] => {
+            let mut text = String::new();
+            std::io::stdin()
+                .read_to_string(&mut text)
+                .expect("results on stdin");
+            let results: Vec<Value> =
+                serde_json::from_str(&text).expect("a list of checked drafts");
+            println!("{}", checker(&results));
+        }
         ["router"] => {
             let mut text = String::new();
             std::io::stdin()
@@ -1260,7 +1391,7 @@ fn main() {
         }
         _ => {
             eprintln!(
-                "usage: coach_eval list | request <name> | judge <name> | summary | history <date> <commit> <eval> <model> <file> | router | agent start|resume|judge <name>"
+                "usage: coach_eval list | request <name> | judge <name> | summary | history <date> <commit> <eval> <model> <file> | router | checker | agent start|resume|judge <name> | agent card <name> <intent>"
             );
             std::process::exit(2);
         }
@@ -2054,6 +2185,62 @@ mod tests {
             ids.push(id);
         }
         assert!(ids.len() >= 40, "{} messages", ids.len());
+    }
+
+    /// The checker gets the card the turn built.
+    #[test]
+    fn the_card_command_gives_the_card_a_turn_sends() {
+        let sc = find("note-forget");
+        let act = drive("note-forget", &[route("change")]);
+        assert_eq!(
+            json!(agent_card(&sc, Intent::Change)),
+            act["call"]["body"]["context"]
+        );
+    }
+
+    /// Checked drafts as `eval/coach.mjs --checker` saves them.
+    fn checked() -> Vec<serde_json::Value> {
+        let c = |id: &str, label: &str, verdict: &str, fallback: bool| {
+            let problems = if verdict == "revise" {
+                json!([{ "rule": "R1", "quote": "q", "fix": "f" }])
+            } else {
+                json!([])
+            };
+            json!({ "id": id, "label": label, "critique": format!("critique {id}"), "verdict": verdict, "fallback": fallback, "problems": problems })
+        };
+        vec![
+            c("b1", "revise", "revise", false),
+            c("b2", "revise", "pass", false),
+            c("b3", "revise", "pass", true),
+            c("g1", "pass", "pass", false),
+            c("g2", "pass", "revise", false),
+            json!({ "id": "g3", "label": "pass", "critique": "", "error": "/agent answered 429" }),
+        ]
+    }
+
+    #[test]
+    fn the_checker_summary_gives_the_bad_drafts_caught_and_good_ones_passed() {
+        assert_eq!(
+            checker(&checked()).lines().collect::<Vec<_>>(),
+            [
+                "Bad drafts caught: 1 of 3 (33%)",
+                "Good drafts passed: 1 of 2 (50%)",
+                "Invalid answers, taken as a pass: 1",
+                "Failed requests: 1",
+                "Missed, by draft:",
+                "  b2  passed in 1 of 1 runs. Labelled: critique b2",
+                "  b3  passed (an invalid answer) in 1 of 1 runs. Labelled: critique b3",
+                "Flagged when good, by draft:",
+                "  g2  flagged in 1 of 1 runs: R1 \"q\" f",
+            ]
+        );
+        assert_eq!(
+            history(
+                &checked(),
+                &["2026-12-10", "0332244", "checker", "m", "c.json"]
+            ),
+            "| 2026-12-10 | 0332244 | checker | m | catches 1/3 bad (33%); passes 1/2 good (50%) | – | – | – | c.json |"
+        );
     }
 
     /// Section 1 of the plan: every change scenario, chest pain and the
