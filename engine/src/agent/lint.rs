@@ -594,7 +594,7 @@ pub fn check(draft: &str, f: &Facts) -> Vec<Problem> {
             add(
                 Rule::Claims,
                 format!(
-                    "No change was proposed, but this says the plan changed or will change: {} Call propose_change first, or leave it out.",
+                    "No change was proposed, but this says the plan changed or will change: {} Call propose_change first, or leave it out. If you need their answer first, ask, and say you'll propose a change.",
                     quotes.join(" ")
                 ),
             );
@@ -1078,7 +1078,7 @@ mod tests {
         }
         assert_eq!(
             check("Tap Apply to make it happen.", &none)[0].text,
-            "No change was proposed, but this says the plan changed or will change: \"Tap Apply to make it happen.\" Call propose_change first, or leave it out."
+            "No change was proposed, but this says the plan changed or will change: \"Tap Apply to make it happen.\" Call propose_change first, or leave it out. If you need their answer first, ask, and say you'll propose a change."
         );
         for fine in [
             "The app will add 2.5 kg once every set reaches the top of the range.",
@@ -1090,6 +1090,8 @@ mod tests {
             "Nothing changes until you see the proposal and tap Apply.",
             "If you can only do 2 more, the app will rebuild the week around that.",
             "Once you tell me a number, I'll propose a change and the app will rebuild the week around it.",
+            // What L5's fix asks for when the model needs an answer first (change 7).
+            "Tell me how many sessions you want this week in total, and I'll propose a change.",
         ] {
             assert_eq!(check(fine, &none), [], "{fine}");
         }
