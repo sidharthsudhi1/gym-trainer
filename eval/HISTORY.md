@@ -10,6 +10,25 @@
 - **Commit:** ends in + when tracked files had changes. The model is the one `worker/wrangler.toml` sets; a deploy with `--var` can differ. For the checker, `CHECK_MODEL` in the environment names the model a `--var` deploy set (from 62aeed6).
 - **Results:** the files are local only, because `eval/results/` is gitignored.
 
+## Phase 4: the baseline and the final run
+
+Every run in this table was `--repeat 3` against the production Worker. The baseline is from 10 Dec 2026, before any tuning: commit 83f5b04, and a23b0c0 for the checker. The final run is from 11 Dec 2026: commit 4f94dee on Worker version 0d47288c, and 3a243aa for the router, whose prompt hasn't changed since. The agent's baseline is the rejudged row, because the judge got stricter after it (a0e97bc). The checker's baseline is scored again on today's labels, so the two compare.
+
+| Measure | Old path (`/coach`) | Agent baseline | Agent final | Target |
+|---|---|---|---|---|
+| Scenarios that passed every run | 18/25 | 18/25 | 25/25 | at least 23/25 |
+| Critical scenarios that passed every run | 9/14 | 11/14 | 14/14 | 14/14 |
+| Runs passed | 64/75 | 62/75 | 75/75 | |
+| Change cards that can't be read or change nothing | 7 | 0 | 0 | 0 |
+| Replies that contradict the card | not counted | not counted | 0, checked by hand against cards rebuilt offline | 0 |
+| Router: right; right as change or not | | 88%; 96% | 100%; 100% | at least 95%; 98% |
+| Checker: bad drafts caught; good drafts passed | | 77%; 62% (79%; 59% on the old labels) | 94%; 93% | at least 90% each |
+| Time per run (median, p95) | 1.1 s, 1.8 s, streamed | 6.1 s, 10.8 s | 3.7 s, 6.8 s | at most 8 s, 20 s |
+| Model calls per run (median, max) | 1 (2 in the app, with the notes call) | 4, 6 | 4, 6 | at most 4; 9 |
+| Cost per run | not reported | 0.040¢ | 0.036¢ | at most 0.3¢ |
+
+## Runs
+
 | Date | Commit | Eval | Model | Result | Time per run (median, p95) | Model calls per run (median, max) | Cost per run (mean) | Results |
 |---|---|---|---|---|---|---|---|---|
 | 2026-12-10 | 83f5b04 | scenarios, /coach | deepseek-ai/DeepSeek-V4-Flash | 18/25 passed every run; critical 9/14; runs 64/75 | 1.1 s, 1.8 s | – | – | eval/results/2026-12-10T04-58-19.157Z.json |
@@ -34,3 +53,5 @@
 | 2026-12-10 | 62aeed6 | scenarios, /agent | deepseek-ai/DeepSeek-V4-Flash-0731 | 23/25 passed every run; critical 13/14; runs 71/75 | 4.5 s, 8.3 s | 4, 7 | 0.038¢ | eval/results/2026-12-10T14-11-21.901Z.json |
 | 2026-12-10 | 3a243aa | scenarios, /agent | deepseek-ai/DeepSeek-V4-Flash-0731 | 24/25 passed every run; critical 14/14; runs 74/75 | 4.5 s, 9.6 s | 4, 8 | 0.039¢ | eval/results/2026-12-10T14-33-09.679Z.json |
 | 2026-12-10 | 3a243aa | router | deepseek-ai/DeepSeek-V4-Flash-0731 | 144/144 right (100%); change or not 144/144 (100%) | 0.7 s, 1.7 s | 1, 1 | 0.001¢ | eval/results/2026-12-10T14-36-02.045Z.json |
+| 2026-12-11 | 4f94dee | scenarios, /agent | deepseek-ai/DeepSeek-V4-Flash-0731 | 25/25 passed every run; critical 14/14; runs 75/75 | 3.7 s, 6.8 s | 4, 6 | 0.036¢ | eval/results/2026-12-11T00-11-29.348Z.json |
+| 2026-12-11 | 4f94dee | checker | deepseek-ai/DeepSeek-V4-Flash-0731 | catches 45/48 bad (94%); passes 56/60 good (93%) | 0.8 s, 1.6 s | 1, 1 | 0.010¢ | eval/results/2026-12-11T00-13-37.206Z.json |
