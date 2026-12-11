@@ -256,6 +256,48 @@ fn preview_text(d: &AppData, change: &Change, p: &Preview) -> String {
     out
 }
 
+/// The arguments with `total` turned into `days`, when a week change gives
+/// the week's total; None when there is no total.
+fn week_total(d: &AppData, week: Week, raw: &Value) -> Option<Result<String, String>> {
+    // Some models send unused fields as null.
+    let given = |key| raw.get(key).filter(|v| !v.is_null());
+    let total = given("total")?;
+    let kind = raw.get("change").and_then(Value::as_str).unwrap_or("");
+    if !kind.eq_ignore_ascii_case("week") {
+        return Some(Err(format!(
+            "total is for week changes; for {kind}, days is sessions a week"
+        )));
+    }
+    if given("days").is_some() {
+        return Some(Err("give days or total, not both".into()));
+    }
+    let Some(total) = total.as_u64() else {
+        return Some(Err("total must be a whole number of sessions".into()));
+    };
+    let done = d.done_this_week(week) as u64;
+    if total <= done {
+        let sessions = if done == 1 {
+            "1 session is".to_string()
+        } else {
+            format!("{done} sessions are")
+        };
+        return Some(Err(format!(
+            "{sessions} done this week already, so a total of {total} leaves none to do"
+        )));
+    }
+    let left = total - done;
+    if left > 6 {
+        return Some(Err(format!(
+            "a total of {total} with {done} done leaves {left} to do, and the app plans 1 to 6"
+        )));
+    }
+    let mut args = raw.clone();
+    let map = args.as_object_mut()?;
+    map.remove("total");
+    map.insert("days".into(), Value::from(left));
+    Some(Ok(args.to_string()))
+}
+
 /// Why a change that previews fine would change nothing, and what to set.
 fn nothing_changes(change: &Change, p: &Preview) -> String {
     let why = match change {
@@ -380,6 +422,14 @@ impl Tools {
         if !raw.get("change").is_some_and(Value::is_string) {
             return Err(r#"Arguments must be JSON with "change" set to week, plan, swap, deload or new block, like {"change": "week", "days": 2}."#.into());
         }
+        // A week's total, done sessions included, becomes days here: the
+        // model often sent the total as days.
+        let with_days = match week_total(d, week, &raw) {
+            Some(Ok(args)) => Some(args),
+            Some(Err(e)) => return Err(format!("This change can't be made: {e}.")),
+            None => None,
+        };
+        let arguments = with_days.as_deref().unwrap_or(arguments);
         let swap = raw.get("change").and_then(Value::as_str) == Some("swap");
         let cant = |e: String| {
             let hint = if swap {
@@ -399,7 +449,17 @@ impl Tools {
             json: change.to_json(),
             preview: preview.trim_end().to_string(),
         });
-        Ok(preview)
+        if !matches!(change, Change::Week(_)) {
+            return Ok(preview);
+        }
+        // Athletes often give the week's total, but days counts the sessions
+        // left, so the model sees the total its days make.
+        let (done, left) = (d.done_this_week(week), p.after.len());
+        let total = done + left;
+        let noun = if total == 1 { "session" } else { "sessions" };
+        Ok(format!(
+            "{preview}This week with this change: {done} done and {left} left, {total} {noun} in total."
+        ))
     }
 
     fn short_id(&self, id: &str) -> String {
@@ -634,12 +694,116 @@ mod tests {
         ] {
             assert!(s.contains(part), "lacks {part:?}:\n{s}");
         }
+        // The last line is for the model only; the card the checker sees stops before it.
+        let (card, total) = s.rsplit_once('\n').unwrap();
+        assert_eq!(
+            total,
+            "This week with this change: 1 done and 2 left, 3 sessions in total."
+        );
         assert_eq!(
             t.proposal(),
             Some(&Proposal {
                 json: r#"{"change":"week","days":2}"#.into(),
-                preview: s,
+                preview: card.to_string(),
             })
+        );
+    }
+
+    #[test]
+    fn a_week_change_gives_the_week_s_total() {
+        // "One extra session, five in total" with 1 done is days 4. The total
+        // shows the model when it took the athlete's total for days.
+        let d = athlete(3, 1);
+        let s = once(&d, "propose_change", r#"{"change":"week","days":5}"#).unwrap();
+        assert!(
+            s.ends_with("\nThis week with this change: 1 done and 5 left, 6 sessions in total."),
+            "{s}"
+        );
+        let plan = once(&d, "propose_change", r#"{"change":"plan","days":3}"#).unwrap();
+        assert!(!plan.contains("in total"), "{plan}");
+    }
+
+    #[test]
+    fn a_week_change_can_give_the_week_s_total_instead_of_days() {
+        // Given "five in total" with 1 done, the model sent days 5 in 1 to 2
+        // of 3 runs (changes 5 and 6), so the engine does the sum.
+        let d = athlete(3, 1);
+        let mut t = Tools::new(&d);
+        let s = run(
+            &mut t,
+            &d,
+            "propose_change",
+            r#"{"change":"week","total":5}"#,
+        )
+        .unwrap();
+        assert!(
+            s.ends_with("\nThis week with this change: 1 done and 4 left, 5 sessions in total."),
+            "{s}"
+        );
+        assert_eq!(
+            t.proposal().map(|p| p.json.as_str()),
+            Some(r#"{"change":"week","days":4}"#)
+        );
+        for (args, error) in [
+            (
+                r#"{"change":"week","total":5,"days":4}"#,
+                "This change can't be made: give days or total, not both.",
+            ),
+            (
+                r#"{"change":"week","total":1}"#,
+                "This change can't be made: 1 session is done this week already, so a total of 1 leaves none to do.",
+            ),
+            (
+                r#"{"change":"week","total":8}"#,
+                "This change can't be made: a total of 8 with 1 done leaves 7 to do, and the app plans 1 to 6.",
+            ),
+            (
+                r#"{"change":"plan","total":5}"#,
+                "This change can't be made: total is for week changes; for plan, days is sessions a week.",
+            ),
+        ] {
+            assert_eq!(
+                once(&d, "propose_change", args),
+                Err(error.into()),
+                "{args}"
+            );
+        }
+        // A null total is no total, as some models send unused fields.
+        let mut nulls = Tools::new(&d);
+        run(
+            &mut nulls,
+            &d,
+            "propose_change",
+            r#"{"change":"week","days":2,"total":null}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            nulls.proposal().map(|p| p.json.as_str()),
+            Some(r#"{"change":"week","days":2}"#)
+        );
+        let mut nulls = Tools::new(&d);
+        run(
+            &mut nulls,
+            &d,
+            "propose_change",
+            r#"{"change":"week","days":null,"total":5}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            nulls.proposal().map(|p| p.json.as_str()),
+            Some(r#"{"change":"week","days":4}"#)
+        );
+        // With none done, the total is days.
+        let none_done = once(
+            &athlete(3, 0),
+            "propose_change",
+            r#"{"change":"week","total":2}"#,
+        )
+        .unwrap();
+        assert!(
+            none_done
+                .ends_with("\nThis week with this change: 0 done and 2 left, 2 sessions in total."),
+            "{none_done}"
         );
     }
 

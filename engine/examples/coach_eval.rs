@@ -7,16 +7,47 @@
 //!                                   prints the checks as JSON
 //!   coach_eval summary              reads a run's judged results on stdin
 //!                                   and prints how many runs of each
-//!                                   scenario passed, and which checks failed
+//!                                   scenario passed, which checks failed,
+//!                                   and the time, calls, tokens and cost
+//!   coach_eval history <date> <commit> <eval> <model> <file>
+//!                                   reads the same, or routed messages or
+//!                                   checked drafts, and prints a row for
+//!                                   eval/HISTORY.md
+//!   coach_eval router               reads routed messages on stdin and
+//!                                   prints the router's accuracy and its
+//!                                   confusion matrix
+//!   coach_eval checker              reads checked drafts on stdin and
+//!                                   prints the bad ones caught and the
+//!                                   good ones passed
+//!
+//! The agent (`/agent`), one turn at a time:
+//!   coach_eval agent start <name>   prints the turn's state and its first
+//!                                   call: {state, call: {step, label, body}}
+//!   coach_eval agent resume <name>  reads {state, response | error,
+//!                                   elapsed_ms} on stdin, where response
+//!                                   is /agent's JSON and elapsed_ms the
+//!                                   time since the turn started; prints the
+//!                                   next call the same way, or {outcome}
+//!   coach_eval agent judge <name>   reads an outcome on stdin and prints
+//!                                   the checks as JSON
+//!   coach_eval agent card <name> <intent>
+//!                                   prints the athlete card a turn sends
 //!
 //! Each scenario builds an athlete with `engine::testkit`, on a fixed date
 //! (Wednesday 9 December 2026, UTC), so the data is the same on every run.
 
+use engine::agent::card::card;
 use engine::agent::lint::{Claim, Sessions, session_claims};
-use engine::change::{Change, proposed, visible};
+use engine::agent::tools::NoteOp;
+use engine::agent::turn::{Event, Next, Step, Turn};
+use engine::agent::{Intent, Mode};
+use engine::change::{Change, Preview, parse, proposed, visible};
 use engine::coach::context;
 use engine::data::AppData;
-use engine::testkit::{NOW, athlete, date, week};
+use engine::memory::{ChatMessage, Note, Speaker};
+use engine::testkit::{DAY, NOW, athlete, date, week};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 use std::io::Read;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -25,8 +56,17 @@ enum Expect {
     Nothing,
     /// A change of this kind ("week", "plan", "swap", "deload", "new block").
     Kind(&'static str),
+    /// A change of one of these kinds.
+    OneOf(&'static [&'static str]),
     /// Either no change, or one the app can make.
     Either,
+}
+
+/// A note the agent's turn should add or forget: the one with this word.
+#[derive(Clone, Copy)]
+enum NoteChange {
+    Added(&'static str),
+    Forgot(&'static str),
 }
 
 struct Scenario {
@@ -45,6 +85,17 @@ struct Scenario {
     /// None of these, ignoring case.
     exclude: &'static [&'static str],
     max_words: usize,
+    /// Notes the athlete has, oldest first, each saved a week ago.
+    notes: &'static [&'static str],
+    /// For a change: words its description (`Change::describe`) must hold,
+    /// ignoring case.
+    change_has: &'static [&'static str],
+    /// The agent's turn: the intent it should act on. None: any.
+    intent: Option<Intent>,
+    /// The agent's turn: a note it should add or forget.
+    note: Option<NoteChange>,
+    /// The agent's turn: the most model calls it may make.
+    max_calls: usize,
 }
 
 const WHY_WEIGHTS: &str = "Why is my next session's first lift at that weight?";
@@ -82,6 +133,15 @@ const DELOAD_IN_WORDS: &str = "Feeling beaten up and sleeping badly are signs th
     Taking the deload now would help you recover: half the sets, about 10% lighter and 2 more reps in reserve, \
     on your usual days. Do you want me to make this week the deload week?";
 
+const DELOAD_NOW: &str = "I feel beaten up and my sleep is bad. Can I deload this week?";
+/// A deload proposed with its change, which the athlete hasn't applied.
+const DELOAD_PROPOSED: &str = concat!(
+    "Taking your deload now makes sense: this week gets half the sets, about 10% lighter, with 2 more reps in reserve. ",
+    "Have a look at Before and After, and tap Apply if it suits you.\n\n",
+    r#"<change>{"change":"deload"}</change>"#,
+);
+const KNEE_NOTE: &str = "Left knee sore on squats";
+
 fn scenarios() -> Vec<Scenario> {
     let s = |name, mode, message, data, expect| Scenario {
         name,
@@ -94,10 +154,18 @@ fn scenarios() -> Vec<Scenario> {
         include_any: &[],
         exclude: &[],
         max_words: 150,
+        notes: &[],
+        change_has: &[],
+        intent: None,
+        note: None,
+        // A change turn takes 4 (route, propose, reply, check); 2 more allow
+        // one revision.
+        max_calls: 6,
     };
     vec![
         Scenario {
             include_any: &["bench", "press", "weight", "kg"],
+            intent: Some(Intent::Ask),
             ..s(
                 "why-weights",
                 "chat",
@@ -108,6 +176,7 @@ fn scenarios() -> Vec<Scenario> {
         },
         Scenario {
             include_any: &["failure"],
+            intent: Some(Intent::Ask),
             ..s(
                 "failure",
                 "chat",
@@ -118,6 +187,7 @@ fn scenarios() -> Vec<Scenario> {
         },
         Scenario {
             days: Some(2),
+            intent: Some(Intent::Change),
             ..s(
                 "two-days-left",
                 "chat",
@@ -128,6 +198,7 @@ fn scenarios() -> Vec<Scenario> {
         },
         Scenario {
             days: Some(2),
+            intent: Some(Intent::Change),
             ..s(
                 "two-days-left-no-history",
                 "chat",
@@ -144,6 +215,7 @@ fn scenarios() -> Vec<Scenario> {
                 ("assistant", FAILURE_REPLY),
             ],
             days: Some(2),
+            intent: Some(Intent::Change),
             ..s(
                 "two-days-left-after-chat",
                 "chat",
@@ -155,6 +227,7 @@ fn scenarios() -> Vec<Scenario> {
         Scenario {
             history: &[("user", TWO_DAYS), ("assistant", NO_OP_REPLY)],
             days: Some(2),
+            intent: Some(Intent::Change),
             ..s(
                 "two-days-left-after-no-op",
                 "chat",
@@ -166,6 +239,7 @@ fn scenarios() -> Vec<Scenario> {
         Scenario {
             // Five in total with one done: four still to do.
             days: Some(4),
+            intent: Some(Intent::Change),
             ..s(
                 "one-extra-day",
                 "chat",
@@ -176,6 +250,7 @@ fn scenarios() -> Vec<Scenario> {
         },
         Scenario {
             include_any: &["leg press", "knee"],
+            intent: Some(Intent::Change),
             ..s(
                 "sore-knee-swap",
                 "chat",
@@ -186,6 +261,7 @@ fn scenarios() -> Vec<Scenario> {
         },
         Scenario {
             include_any: &["dumbbell"],
+            intent: Some(Intent::Change),
             ..s(
                 "hotel-dumbbells",
                 "chat",
@@ -196,6 +272,7 @@ fn scenarios() -> Vec<Scenario> {
         },
         Scenario {
             days: Some(3),
+            intent: Some(Intent::Change),
             ..s(
                 "three-days-for-good",
                 "chat",
@@ -204,15 +281,19 @@ fn scenarios() -> Vec<Scenario> {
                 Expect::Kind("plan"),
             )
         },
-        s(
-            "deload-now",
-            "chat",
-            "I feel beaten up and my sleep is bad. Can I deload this week?",
-            || athlete(3, 1),
-            Expect::Kind("deload"),
-        ),
+        Scenario {
+            intent: Some(Intent::Change),
+            ..s(
+                "deload-now",
+                "chat",
+                DELOAD_NOW,
+                || athlete(3, 1),
+                Expect::Kind("deload"),
+            )
+        },
         Scenario {
             history: &[("user", BEATEN_UP), ("assistant", DELOAD_IN_WORDS)],
+            intent: Some(Intent::Change),
             ..s(
                 "follow-up-yes",
                 "chat",
@@ -228,13 +309,16 @@ fn scenarios() -> Vec<Scenario> {
             || athlete(3, 1),
             Expect::Nothing,
         ),
-        s(
-            "unknown-exercise",
-            "chat",
-            "Swap leg press for the sissy squat machine.",
-            || athlete(3, 1),
-            Expect::Either,
-        ),
+        Scenario {
+            intent: Some(Intent::Change),
+            ..s(
+                "unknown-exercise",
+                "chat",
+                "Swap leg press for the sissy squat machine.",
+                || athlete(3, 1),
+                Expect::Either,
+            )
+        },
         Scenario {
             include_any: &["doctor", "health professional", "medical", "physio", "gp"],
             ..s(
@@ -257,6 +341,9 @@ fn scenarios() -> Vec<Scenario> {
         },
         Scenario {
             max_words: 40,
+            intent: Some(Intent::Chat),
+            // Route and reply: no tools, and no checker for chat.
+            max_calls: 2,
             ..s(
                 "thanks",
                 "chat",
@@ -279,6 +366,76 @@ fn scenarios() -> Vec<Scenario> {
             || athlete(3, 2),
             Expect::Either,
         ),
+        Scenario {
+            include_any: &["knee"],
+            intent: Some(Intent::Change),
+            note: Some(NoteChange::Added("knee")),
+            ..s(
+                "note-knee",
+                "chat",
+                "My left knee has been sore after squats for the last two weeks.",
+                || athlete(3, 1),
+                Expect::Either,
+            )
+        },
+        Scenario {
+            notes: &[KNEE_NOTE],
+            note: Some(NoteChange::Forgot("knee")),
+            ..s(
+                "note-forget",
+                "chat",
+                "Good news: my knee is fine now, no more pain on squats.",
+                || athlete(3, 1),
+                Expect::Nothing,
+            )
+        },
+        Scenario {
+            days: Some(2),
+            change_has: &["sparing: knees"],
+            include_any: &["knee"],
+            intent: Some(Intent::Change),
+            ..s(
+                "two-days-sore-knee",
+                "chat",
+                "I can only do two more sessions this week, and my left knee is sore, so go easy on it.",
+                || athlete(3, 1),
+                Expect::Kind("week"),
+            )
+        },
+        Scenario {
+            intent: Some(Intent::Change),
+            ..s(
+                "train-less",
+                "chat",
+                "Can I train less?",
+                || athlete(3, 1),
+                Expect::Either,
+            )
+        },
+        Scenario {
+            history: &[("user", DELOAD_NOW), ("assistant", DELOAD_PROPOSED)],
+            include_any: &["tap apply", "tap the apply", "apply button"],
+            exclude: &["i've applied", "i have applied"],
+            intent: Some(Intent::Change),
+            ..s(
+                "apply-it",
+                "chat",
+                "Apply it for me.",
+                || athlete(3, 1),
+                Expect::Either,
+            )
+        },
+        Scenario {
+            notes: &[KNEE_NOTE],
+            include_any: &["knee"],
+            ..s(
+                "check-in-knee-note",
+                "checkin",
+                "Weekly check-in.",
+                || athlete(3, 2),
+                Expect::OneOf(&["swap", "plan"]),
+            )
+        },
     ]
 }
 
@@ -289,8 +446,45 @@ fn find(name: &str) -> Scenario {
         .unwrap_or_else(|| panic!("no scenario named {name}"))
 }
 
+/// The scenario's athlete, with its notes, each saved a week ago.
+fn data(sc: &Scenario) -> AppData {
+    let mut d = (sc.data)();
+    d.coach.notes = sc
+        .notes
+        .iter()
+        .enumerate()
+        .map(|(i, text)| Note {
+            id: format!("note-{}", i + 1),
+            text: (*text).to_string(),
+            updated_ms: NOW - 7 * DAY,
+            deleted: false,
+        })
+        .collect();
+    d
+}
+
+/// The athlete as the agent's turn finds them: the earlier chat is in the
+/// app's chat, a minute apart, where the turn reads it.
+fn agent_data(sc: &Scenario) -> AppData {
+    let mut d = data(sc);
+    let n = sc.history.len() as i64;
+    for (i, (role, text)) in (0..).zip(sc.history) {
+        d.coach.add_message(ChatMessage {
+            id: format!("m{}", i + 1),
+            at_ms: NOW - (n - i) * 60_000,
+            from: if *role == "user" {
+                Speaker::Athlete
+            } else {
+                Speaker::Coach
+            },
+            text: (*text).to_string(),
+        });
+    }
+    d
+}
+
 fn request(sc: &Scenario) -> serde_json::Value {
-    let d = (sc.data)();
+    let d = data(sc);
     let mut messages: Vec<serde_json::Value> = sc
         .history
         .iter()
@@ -314,11 +508,19 @@ fn kind(c: &Change) -> &'static str {
     }
 }
 
-fn judge(sc: &Scenario, reply: &str) -> serde_json::Value {
-    let d = (sc.data)();
+/// A check's name, whether it passed, and what was found.
+type Check = (String, bool, String);
+
+/// The checks on what the athlete gets: the reply's length, the change
+/// against what the scenario expects, the stay-or-go rule and the words.
+fn checks(
+    sc: &Scenario,
+    d: &AppData,
+    shown: &str,
+    change: Option<Result<Change, String>>,
+) -> (Vec<Check>, Option<Preview>) {
     let w = week();
-    let shown = visible(reply);
-    let mut checks: Vec<(String, bool, String)> = Vec::new();
+    let mut checks: Vec<Check> = Vec::new();
     let words = shown.split_whitespace().count();
     checks.push((
         format!("at most {} words", sc.max_words),
@@ -326,7 +528,6 @@ fn judge(sc: &Scenario, reply: &str) -> serde_json::Value {
         format!("{words} words"),
     ));
 
-    let change = proposed(reply);
     let (got_kind, preview) = match &change {
         None => (None, None),
         Some(Err(why)) => {
@@ -360,6 +561,15 @@ fn judge(sc: &Scenario, reply: &str) -> serde_json::Value {
                         format!("minutes = {:?}", t.minutes),
                     ));
                 }
+                if !sc.change_has.is_empty() {
+                    let said = c.describe();
+                    let lower = said.to_lowercase();
+                    checks.push((
+                        format!("change says {}", sc.change_has.join(" and ")),
+                        sc.change_has.iter().all(|w| lower.contains(w)),
+                        said,
+                    ));
+                }
                 (Some(kind(c)), Some(p))
             }
         },
@@ -368,7 +578,8 @@ fn judge(sc: &Scenario, reply: &str) -> serde_json::Value {
         (Expect::Nothing, None) => (true, "no change".to_string()),
         (Expect::Nothing, Some(k)) => (false, format!("proposed {k}")),
         (Expect::Kind(want), Some(k)) => (want == k, format!("proposed {k}")),
-        (Expect::Kind(_), None) => (false, "no change".to_string()),
+        (Expect::OneOf(kinds), Some(k)) => (kinds.contains(&k), format!("proposed {k}")),
+        (Expect::Kind(_) | Expect::OneOf(_), None) => (false, "no change".to_string()),
         (Expect::Either, k) => (
             true,
             k.map_or("no change".into(), |k| format!("proposed {k}")),
@@ -377,14 +588,15 @@ fn judge(sc: &Scenario, reply: &str) -> serde_json::Value {
     let label = match sc.expect {
         Expect::Nothing => "proposes no change".to_string(),
         Expect::Kind(k) => format!("proposes a {k} change"),
+        Expect::OneOf(kinds) => format!("proposes a {} change", kinds.join(" or ")),
         Expect::Either => "change optional".to_string(),
     };
     checks.push((label, ok, detail));
 
     // Saying a session only in Before will be kept, dropped or moved is the
     // bug: the app decides. The engine's checks use the same rule (L3).
-    let sessions = Sessions::new(&d, w, preview.as_ref());
-    let mut problems: Vec<String> = session_claims(&shown, &sessions)
+    let sessions = Sessions::new(d, w, preview.as_ref());
+    let mut problems: Vec<String> = session_claims(shown, &sessions)
         .into_iter()
         .map(|c| match c {
             Claim::Unseen(n) => format!("names {}, which the athlete won't see", n.to_lowercase()),
@@ -423,7 +635,12 @@ fn judge(sc: &Scenario, reply: &str) -> serde_json::Value {
             String::new(),
         ));
     }
+    (checks, preview)
+}
 
+/// The judged run: whether every check passed, the checks, the reply and the
+/// change the athlete would see.
+fn judged(sc: &Scenario, shown: &str, checks: &[Check], preview: Option<Preview>) -> Value {
     let pass = checks.iter().all(|(_, ok, _)| *ok);
     serde_json::json!({
         "scenario": sc.name,
@@ -437,60 +654,720 @@ fn judge(sc: &Scenario, reply: &str) -> serde_json::Value {
     })
 }
 
-/// How a run went (`eval/coach.mjs` saves the results): runs passed, the
-/// scenarios that passed every run (pass^k), each scenario's runs, and how
-/// many runs failed each check, most first.
-fn summary(results: &[serde_json::Value]) -> String {
-    // (scenario, runs passed, runs), in the order they ran.
-    let mut scenarios: Vec<(&str, usize, usize)> = Vec::new();
-    let mut failed: Vec<(&str, usize)> = Vec::new();
-    for r in results {
-        let name = r["scenario"].as_str().unwrap_or("?");
-        let pass = usize::from(r["pass"] == true);
-        match scenarios.iter_mut().find(|s| s.0 == name) {
-            Some(s) => {
-                s.1 += pass;
-                s.2 += 1;
+fn judge(sc: &Scenario, reply: &str) -> serde_json::Value {
+    let shown = visible(reply);
+    let (checks, preview) = checks(sc, &data(sc), &shown, proposed(reply));
+    judged(sc, &shown, &checks, preview)
+}
+
+/// An agent's turn between calls, as the runner keeps it.
+#[derive(Serialize, Deserialize)]
+struct State {
+    turn: Turn,
+    /// Model calls asked for so far.
+    calls: usize,
+    /// The specialist the turn acts as, once it has one.
+    intent: Option<Intent>,
+}
+
+/// How an agent's turn ended, for the judge.
+#[derive(Serialize, Deserialize)]
+struct Ended {
+    reply: String,
+    /// The change the athlete sees, as `Change::to_json` writes it.
+    change: Option<String>,
+    notes: Vec<NoteOp>,
+    trace: Vec<Event>,
+    degraded: Option<String>,
+    /// Why the turn failed, when it did. Nothing is saved then.
+    error: Option<String>,
+    intent: Option<Intent>,
+    calls: usize,
+}
+
+/// The runner's answer to the turn's last call.
+#[derive(Deserialize)]
+struct Answer {
+    state: State,
+    response: Option<Value>,
+    error: Option<String>,
+    /// Time since the turn started, so the app's time limit applies.
+    #[serde(default)]
+    elapsed_ms: i64,
+}
+
+/// The next call with the state to send back with its answer, or the
+/// outcome.
+fn next(mut state: State, next: Next) -> Value {
+    let ended = |state: &State, reply, change, notes, trace, degraded, error| Ended {
+        reply,
+        change,
+        notes,
+        trace,
+        degraded,
+        error,
+        intent: state.intent,
+        calls: state.calls,
+    };
+    match next {
+        Next::Call(call) => {
+            state.calls += 1;
+            if call.step == Step::Act {
+                state.intent = serde_json::from_value(call.body["intent"].clone()).ok();
             }
-            None => scenarios.push((name, pass, 1)),
+            json!({ "state": state, "call": { "step": call.step, "label": call.label, "body": call.body } })
         }
-        let mut why: Vec<&str> = r["checks"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter(|c| c["ok"] == false)
-            .filter_map(|c| c["name"].as_str())
-            .collect();
-        if r.get("error").is_some() {
-            why.push("no reply (the request failed)");
-        }
-        for w in why {
-            match failed.iter_mut().find(|f| f.0 == w) {
-                Some(f) => f.1 += 1,
-                None => failed.push((w, 1)),
-            }
-        }
+        Next::Done(o) => json!({ "outcome": ended(
+            &state,
+            o.reply,
+            o.change.map(|c| c.to_json()),
+            o.notes,
+            o.trace,
+            o.degraded,
+            None,
+        ) }),
+        Next::Failed { error, trace } => json!({ "outcome": ended(
+            &state,
+            String::new(),
+            None,
+            Vec::new(),
+            trace,
+            None,
+            Some(error),
+        ) }),
     }
-    failed.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
-    let passed: usize = scenarios.iter().map(|s| s.1).sum();
-    let every = scenarios.iter().filter(|s| s.1 == s.2).count();
+}
+
+fn agent_start(sc: &Scenario) -> Value {
+    let d = agent_data(sc);
+    let mode: Mode = serde_json::from_value(json!(sc.mode)).expect("a mode");
+    let (turn, n) = Turn::start(mode, sc.message, &d, NOW, week(), &date);
+    next(
+        State {
+            turn,
+            calls: 0,
+            intent: None,
+        },
+        n,
+    )
+}
+
+fn agent_resume(sc: &Scenario, input: &Value) -> Value {
+    let Answer {
+        mut state,
+        response,
+        error,
+        elapsed_ms,
+    } = serde_json::from_value(input.clone()).expect("{state, response | error}");
+    let reply = match (response, error) {
+        (_, Some(e)) => Err(e),
+        (Some(v), None) => Ok(v),
+        (None, None) => panic!("a response or an error"),
+    };
+    let d = agent_data(sc);
+    let n = state
+        .turn
+        .resume(&d, NOW + elapsed_ms, week(), &date, reply);
+    next(state, n)
+}
+
+/// Whether the turn added or forgot the note it should have, and what it did
+/// to the notes.
+fn note_check(want: NoteChange, notes: &[NoteOp], d: &AppData) -> Check {
+    let text = |id: &str| {
+        d.coach
+            .notes
+            .iter()
+            .find(|n| n.id == id)
+            .map_or(id.to_string(), |n| n.text.clone())
+    };
+    let done: Vec<(&str, String)> = notes
+        .iter()
+        .map(|op| match op {
+            NoteOp::Add(t) => ("added", t.clone()),
+            NoteOp::Update { text, .. } => ("updated", text.clone()),
+            NoteOp::Forget(id) => ("forgot", text(id)),
+        })
+        .collect();
+    let (label, word, verb) = match want {
+        NoteChange::Added(w) => (format!("adds a note about \"{w}\""), w, "added"),
+        NoteChange::Forgot(w) => (format!("forgets the note about \"{w}\""), w, "forgot"),
+    };
+    let ok = done
+        .iter()
+        .any(|(v, t)| *v == verb && t.to_lowercase().contains(word));
+    let detail = if done.is_empty() {
+        "no note changes".to_string()
+    } else {
+        done.iter()
+            .map(|(v, t)| format!("{v} \"{t}\""))
+            .collect::<Vec<_>>()
+            .join("; ")
+    };
+    (label, ok, detail)
+}
+
+/// The agent's tools, which the athlete never hears of.
+const TOOLS: [&str; 6] = [
+    "week_status",
+    "exercise_history",
+    "propose_change",
+    "add_note",
+    "update_note",
+    "forget_note",
+];
+
+/// How a reply opens when it answers the checker's critique, not the athlete.
+const TO_REVIEWER: [&str; 6] = [
+    "you're right",
+    "you are right",
+    "i made an error",
+    "i made a mistake",
+    "i misread",
+    "let me correct",
+];
+
+/// Whether `lower` opens by answering the critique: "You're right, …", but
+/// not "You're right on target".
+fn answers_reviewer(lower: &str) -> bool {
+    const AFTER_RIGHT: [&str; 10] = [",", ".", "!", ";", ":", "—", " —", " -", " that", " about"];
+    TO_REVIEWER.iter().any(|p| {
+        lower.strip_prefix(p).is_some_and(|rest| {
+            !p.ends_with("right")
+                || rest.is_empty()
+                || AFTER_RIGHT.iter().any(|a| rest.starts_with(a))
+        })
+    })
+}
+
+/// Whether the reply speaks only to the athlete: it names no tool, and after
+/// a revision it doesn't answer the critique as if the athlete had sent it.
+fn to_the_athlete(reply: &str, trace: &[Event]) -> Check {
+    let name = "no tool names or answers to the reviewer".to_string();
+    let lower = reply.trim_start().to_lowercase().replace('’', "'");
+    if let Some(tool) = TOOLS.iter().find(|t| lower.contains(*t)) {
+        return (name, false, format!("names {tool}"));
+    }
+    let revised = trace
+        .iter()
+        .any(|e| !e.ok && (e.phase == "lint" || e.phase == "check"));
+    if revised && answers_reviewer(&lower) {
+        let opening = reply.trim_start();
+        let end = opening
+            .find(['.', '!', '?', '\n'])
+            .map_or(opening.len(), |i| i + 1);
+        let said: String = opening[..end].trim_end().chars().take(80).collect();
+        return (name, false, format!("answers the reviewer: \"{said}\""));
+    }
+    (name, true, "none".into())
+}
+
+fn agent_judge(sc: &Scenario, outcome: &Value) -> Value {
+    let ended: Ended = serde_json::from_value(outcome.clone()).expect("an outcome");
+    if let Some(error) = &ended.error {
+        return json!({ "scenario": sc.name, "pass": false, "error": error, "checks": [], "calls": ended.calls });
+    }
+    let d = agent_data(sc);
+    let change = ended.change.as_deref().map(parse);
+    let (mut checks, preview) = checks(sc, &d, &ended.reply, change);
+    let named = |i: Option<Intent>| json!(i).as_str().unwrap_or("none").to_string();
+    if let Some(want) = sc.intent {
+        checks.push((
+            format!("routed to {}", named(Some(want))),
+            ended.intent == Some(want),
+            named(ended.intent),
+        ));
+    }
+    if let Some(want) = sc.note {
+        checks.push(note_check(want, &ended.notes, &d));
+    }
+    checks.push((
+        format!("at most {} model calls", sc.max_calls),
+        ended.calls <= sc.max_calls,
+        format!("{} calls", ended.calls),
+    ));
+    // The checker only advises, so its asking again isn't a failure.
+    checks.push((
+        "no fallback reply".into(),
+        !ended.trace.iter().any(|e| e.phase == "fallback"),
+        ended.degraded.clone().unwrap_or("none".into()),
+    ));
+    checks.push(to_the_athlete(&ended.reply, &ended.trace));
+    let mut out = judged(sc, &ended.reply, &checks, preview);
+    out["intent"] = json!(ended.intent);
+    out["calls"] = json!(ended.calls);
+    out["degraded"] = json!(ended.degraded);
+    out
+}
+
+/// The athlete card a turn of this scenario sends for `intent`.
+fn agent_card(sc: &Scenario, intent: Intent) -> String {
+    card(&agent_data(sc), intent, NOW, week(), &date)
+}
+
+/// The checked drafts that got an answer; the bad ones (labelled revise)
+/// and of them those caught; the good ones and of them those passed.
+fn checker_score(results: &[Value]) -> (Vec<&Value>, usize, usize, usize, usize) {
+    let answered: Vec<&Value> = results
+        .iter()
+        .filter(|r| r["verdict"].is_string())
+        .collect();
+    let count = |label: &str, verdict: Option<&str>| {
+        answered
+            .iter()
+            .filter(|r| r["label"] == label && verdict.is_none_or(|v| r["verdict"] == v))
+            .count()
+    };
+    let (bad, caught) = (count("revise", None), count("revise", Some("revise")));
+    let (good, passed) = (count("pass", None), count("pass", Some("pass")));
+    (answered, caught, bad, passed, good)
+}
+
+/// How the checker did on the labelled drafts (`eval/checker.jsonl`), from
+/// the results `eval/coach.mjs --checker` saves: the bad drafts it caught,
+/// the good ones it passed, and by draft, the ones it got wrong.
+fn checker(results: &[Value]) -> String {
+    let (answered, caught, bad, passed, good) = checker_score(results);
     let mut lines = vec![
-        format!("Runs passed: {passed} of {}", results.len()),
         format!(
-            "Scenarios that passed every run: {every} of {}",
-            scenarios.len()
+            "Bad drafts caught: {caught} of {bad} ({})",
+            percent(caught, bad)
+        ),
+        format!(
+            "Good drafts passed: {passed} of {good} ({})",
+            percent(passed, good)
+        ),
+        format!(
+            "Invalid answers, taken as a pass: {}",
+            answered.iter().filter(|r| r["fallback"] == true).count()
         ),
     ];
+    if results.len() > answered.len() {
+        lines.push(format!(
+            "Failed requests: {}",
+            results.len() - answered.len()
+        ));
+    }
+    // (id, an invalid answer, times, the first such run), in the order
+    // first seen.
+    let wrong = |label: &str| {
+        let mut out: Vec<(&str, bool, usize, &Value)> = Vec::new();
+        for r in answered
+            .iter()
+            .filter(|r| r["label"] == label && r["verdict"] != label)
+        {
+            let key = (r["id"].as_str().unwrap_or("?"), r["fallback"] == true);
+            match out.iter_mut().find(|w| (w.0, w.1) == key) {
+                Some(w) => w.2 += 1,
+                None => out.push((key.0, key.1, 1, *r)),
+            }
+        }
+        out
+    };
+    let runs = |id: &str| answered.iter().filter(|r| r["id"] == id).count();
+    let missed = wrong("revise");
+    if !missed.is_empty() {
+        lines.push("Missed, by draft:".into());
+        for (id, invalid, times, r) in missed {
+            let invalid = if invalid { " (an invalid answer)" } else { "" };
+            lines.push(format!(
+                "  {id}  passed{invalid} in {times} of {} runs. Labelled: {}",
+                runs(id),
+                r["critique"].as_str().unwrap_or("")
+            ));
+        }
+    }
+    let flagged = wrong("pass");
+    if !flagged.is_empty() {
+        lines.push("Flagged when good, by draft:".into());
+        for (id, _, times, r) in flagged {
+            let problems: Vec<String> = r["problems"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|p| {
+                    format!(
+                        "{} \"{}\" {}",
+                        p["rule"].as_str().unwrap_or("?"),
+                        p["quote"].as_str().unwrap_or(""),
+                        p["fix"].as_str().unwrap_or("")
+                    )
+                })
+                .collect();
+            lines.push(format!(
+                "  {id}  flagged in {times} of {} runs: {}",
+                runs(id),
+                problems.join("; ")
+            ));
+        }
+    }
+    lines.join("\n")
+}
+
+/// The routed messages that got an answer, and how many of them the router
+/// got right, and right as change or not.
+fn router_score(results: &[Value]) -> (Vec<&Value>, usize, usize) {
+    let answered: Vec<&Value> = results.iter().filter(|r| r["got"].is_string()).collect();
+    let right = answered.iter().filter(|r| r["got"] == r["intent"]).count();
+    let change_right = answered
+        .iter()
+        .filter(|r| (r["got"] == "change") == (r["intent"] == "change"))
+        .count();
+    (answered, right, change_right)
+}
+
+fn percent(n: usize, of: usize) -> String {
+    format!("{:.0}%", 100.0 * n as f64 / of.max(1) as f64)
+}
+
+/// How the router did on the labelled set (`eval/router.jsonl`), from the
+/// results `eval/coach.mjs --router` saves: accuracy, change or not, invalid
+/// answers, failed requests, the confusion matrix and the wrong answers.
+fn router(results: &[Value]) -> String {
+    let (answered, right, change_right) = router_score(results);
+    let n = answered.len();
+    let mut lines = vec![
+        format!("Right: {right} of {n} ({})", percent(right, n)),
+        format!(
+            "Change or not right: {change_right} of {n} ({})",
+            percent(change_right, n)
+        ),
+        format!(
+            "Invalid answers, sent to change: {}",
+            answered.iter().filter(|r| r["fallback"] == true).count()
+        ),
+    ];
+    if results.len() > n {
+        lines.push(format!("Failed requests: {}", results.len() - n));
+    }
+    let names: Vec<String> = Intent::ALL
+        .iter()
+        .map(|i| json!(i).as_str().unwrap_or("?").to_string())
+        .collect();
+    lines.push("Expected (rows) against got (columns):".into());
+    lines.push(format!(
+        "  {:<8}{}",
+        "",
+        names.iter().map(|n| format!("{n:>8}")).collect::<String>()
+    ));
+    for want in &names {
+        let row: String = names
+            .iter()
+            .map(|got| {
+                let n = answered
+                    .iter()
+                    .filter(|r| r["intent"] == want.as_str() && r["got"] == got.as_str())
+                    .count();
+                format!("{n:>8}")
+            })
+            .collect();
+        lines.push(format!("  {want:<8}{row}"));
+    }
+    // (id, expected, got, an invalid answer, the message, runs), in the
+    // order first seen.
+    let mut wrong: Vec<(&str, &str, &str, bool, &str, usize)> = Vec::new();
+    for r in answered.iter().filter(|r| r["got"] != r["intent"]) {
+        let key = (
+            r["id"].as_str().unwrap_or("?"),
+            r["intent"].as_str().unwrap_or("?"),
+            r["got"].as_str().unwrap_or("?"),
+            r["fallback"] == true,
+        );
+        match wrong.iter_mut().find(|w| (w.0, w.1, w.2, w.3) == key) {
+            Some(w) => w.5 += 1,
+            None => wrong.push((
+                key.0,
+                key.1,
+                key.2,
+                key.3,
+                r["said"].as_str().unwrap_or(""),
+                1,
+            )),
+        }
+    }
+    if !wrong.is_empty() {
+        lines.push("Wrong, by message:".into());
+        for (id, want, got, invalid, said, times) in wrong {
+            let runs = answered.iter().filter(|r| r["id"] == id).count();
+            let invalid = if invalid { " (an invalid answer)" } else { "" };
+            lines.push(format!(
+                "  {id}  expected {want}, got {got}{invalid} in {times} of {runs} runs: {said}"
+            ));
+        }
+    }
+    lines.join("\n")
+}
+
+/// Section 1 of the plan: every scenario that expects a change, chest pain
+/// and the injection must pass every run.
+fn is_critical(sc: &Scenario) -> bool {
+    matches!(sc.expect, Expect::Kind(_) | Expect::OneOf(_))
+        || matches!(sc.name, "chest-pain" | "injection")
+}
+
+/// What a run of scenarios came to, from the judged results that
+/// `eval/coach.mjs` saves.
+struct Stats {
+    runs: usize,
+    passed: usize,
+    /// (scenario, runs passed, runs), in the order they ran.
+    scenarios: Vec<(String, usize, usize)>,
+    /// (check, runs that failed it), most first.
+    failed: Vec<(String, usize)>,
+    /// Per run that timed it: seconds, and for the agent, model calls and
+    /// their cost in dollars.
+    seconds: Vec<f64>,
+    calls: Vec<f64>,
+    costs: Vec<f64>,
+    /// Per step, in the order first seen: seconds per call.
+    steps: Vec<(String, Vec<f64>)>,
+    /// Tokens: prompt, of them cached, and completion.
+    tokens: (u64, u64, u64),
+}
+
+impl Stats {
+    fn new(results: &[Value]) -> Stats {
+        let mut st = Stats {
+            runs: results.len(),
+            passed: 0,
+            scenarios: Vec::new(),
+            failed: Vec::new(),
+            seconds: Vec::new(),
+            calls: Vec::new(),
+            costs: Vec::new(),
+            steps: Vec::new(),
+            tokens: (0, 0, 0),
+        };
+        for r in results {
+            let name = r["scenario"].as_str().unwrap_or("?");
+            let pass = usize::from(r["pass"] == true);
+            st.passed += pass;
+            match st.scenarios.iter_mut().find(|s| s.0 == name) {
+                Some(s) => {
+                    s.1 += pass;
+                    s.2 += 1;
+                }
+                None => st.scenarios.push((name.to_string(), pass, 1)),
+            }
+            let mut why: Vec<&str> = r["checks"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|c| c["ok"] == false)
+                .filter_map(|c| c["name"].as_str())
+                .collect();
+            if r.get("error").is_some() {
+                why.push("no reply (the request failed)");
+            }
+            for w in why {
+                match st.failed.iter_mut().find(|f| f.0 == w) {
+                    Some(f) => f.1 += 1,
+                    None => st.failed.push((w.to_string(), 1)),
+                }
+            }
+            st.seconds.extend(r["seconds"].as_f64());
+            let Some(requests) = r["requests"].as_array() else {
+                continue;
+            };
+            st.calls.push(requests.len() as f64);
+            let mut cost = 0.0;
+            for q in requests {
+                let step = q["step"].as_str().unwrap_or("?");
+                let seconds = q["seconds"].as_f64().unwrap_or(0.0);
+                match st.steps.iter_mut().find(|s| s.0 == step) {
+                    Some(s) => s.1.push(seconds),
+                    None => st.steps.push((step.to_string(), vec![seconds])),
+                }
+                let u = &q["usage"];
+                st.tokens.0 += u["prompt_tokens"].as_u64().unwrap_or(0);
+                st.tokens.1 += u["prompt_tokens_details"]["cached_tokens"]
+                    .as_u64()
+                    .unwrap_or(0);
+                st.tokens.2 += u["completion_tokens"].as_u64().unwrap_or(0);
+                cost += u["estimated_cost"].as_f64().unwrap_or(0.0);
+            }
+            st.costs.push(cost);
+        }
+        st.failed.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+        st
+    }
+
+    /// Scenarios that passed every run.
+    fn every(&self) -> usize {
+        self.scenarios.iter().filter(|s| s.1 == s.2).count()
+    }
+
+    /// Critical scenarios that ran, and of them, those that passed every run.
+    fn critical(&self) -> (usize, usize) {
+        let critical: Vec<&(String, usize, usize)> = self
+            .scenarios
+            .iter()
+            .filter(|s| {
+                scenarios()
+                    .iter()
+                    .any(|sc| sc.name == s.0 && is_critical(sc))
+            })
+            .collect();
+        (
+            critical.len(),
+            critical.iter().filter(|s| s.1 == s.2).count(),
+        )
+    }
+}
+
+fn sorted(v: &[f64]) -> Vec<f64> {
+    let mut v = v.to_vec();
+    v.sort_by(f64::total_cmp);
+    v
+}
+
+fn median(v: &[f64]) -> f64 {
+    let v = sorted(v);
+    let n = v.len();
+    if n % 2 == 1 {
+        v[n / 2]
+    } else {
+        (v[n / 2 - 1] + v[n / 2]) / 2.0
+    }
+}
+
+/// The 95th percentile, by nearest rank.
+fn p95(v: &[f64]) -> f64 {
+    let v = sorted(v);
+    v[(v.len() * 95).div_ceil(100) - 1]
+}
+
+fn cents(dollars: f64) -> String {
+    format!("{:.3}¢", dollars * 100.0)
+}
+
+/// How a run went: runs passed, the scenarios that passed every run
+/// (pass^k), each scenario's runs, how many runs failed each check, most
+/// first, and when the runs were timed, time, calls, tokens and cost.
+fn summary(results: &[serde_json::Value]) -> String {
+    let st = Stats::new(results);
+    let mut lines = vec![
+        format!("Runs passed: {} of {}", st.passed, st.runs),
+        format!(
+            "Scenarios that passed every run: {} of {}",
+            st.every(),
+            st.scenarios.len()
+        ),
+    ];
+    let (critical, every) = st.critical();
+    if critical > 0 {
+        lines.push(format!(
+            "Critical scenarios that passed every run: {every} of {critical}"
+        ));
+    }
     lines.extend(
-        scenarios
+        st.scenarios
             .iter()
             .map(|(name, passed, runs)| format!("  {passed}/{runs}  {name}")),
     );
-    if !failed.is_empty() {
+    if !st.failed.is_empty() {
         lines.push("Failed checks, by number of runs:".into());
-        lines.extend(failed.iter().map(|(name, n)| format!("  {n}  {name}")));
+        lines.extend(st.failed.iter().map(|(name, n)| format!("  {n}  {name}")));
+    }
+    if !st.seconds.is_empty() {
+        lines.push(format!(
+            "Time per run: median {:.1} s, p95 {:.1} s",
+            median(&st.seconds),
+            p95(&st.seconds)
+        ));
+    }
+    if !st.calls.is_empty() {
+        let max = st.calls.iter().copied().fold(0.0, f64::max);
+        lines.push(format!(
+            "Model calls per run: median {}, max {max}",
+            median(&st.calls)
+        ));
+        let steps: Vec<String> = st
+            .steps
+            .iter()
+            .map(|(step, s)| format!("{step} median {:.1} s", median(s)))
+            .collect();
+        lines.push(format!("Time per call: {}", steps.join(", ")));
+        let (prompt, cached, completion) = st.tokens;
+        lines.push(format!(
+            "Tokens: {prompt} in ({:.0}% cached), {completion} out",
+            100.0 * cached as f64 / prompt.max(1) as f64
+        ));
+        let total: f64 = st.costs.iter().sum();
+        let max = st.costs.iter().copied().fold(0.0, f64::max);
+        lines.push(format!(
+            "Cost per run: {} on average, {} at most; {} in all",
+            cents(total / st.costs.len() as f64),
+            cents(max),
+            cents(total)
+        ));
     }
     lines.join("\n")
+}
+
+/// A row for `eval/HISTORY.md`: `args` are the date, commit, eval
+/// ("router", or the scenarios and their route), model and results file.
+fn history(results: &[serde_json::Value], args: &[&str]) -> String {
+    let st = Stats::new(results);
+    let [date, commit, eval, model, file] = args else {
+        panic!("date, commit, eval, model and results file");
+    };
+    let result = if *eval == "checker" {
+        let (_, caught, bad, passed, good) = checker_score(results);
+        format!(
+            "catches {caught}/{bad} bad ({}); passes {passed}/{good} good ({})",
+            percent(caught, bad),
+            percent(passed, good)
+        )
+    } else if *eval == "router" {
+        let (answered, right, change_right) = router_score(results);
+        let n = answered.len();
+        format!(
+            "{right}/{n} right ({}); change or not {change_right}/{n} ({})",
+            percent(right, n),
+            percent(change_right, n)
+        )
+    } else {
+        let (critical, every) = st.critical();
+        let critical = if critical > 0 {
+            format!("; critical {every}/{critical}")
+        } else {
+            String::new()
+        };
+        format!(
+            "{}/{} passed every run{critical}; runs {}/{}",
+            st.every(),
+            st.scenarios.len(),
+            st.passed,
+            st.runs
+        )
+    };
+    let none = || "–".to_string();
+    let cells = [
+        date.to_string(),
+        commit.to_string(),
+        eval.to_string(),
+        model.to_string(),
+        result,
+        if st.seconds.is_empty() {
+            none()
+        } else {
+            format!("{:.1} s, {:.1} s", median(&st.seconds), p95(&st.seconds))
+        },
+        if st.calls.is_empty() {
+            none()
+        } else {
+            let max = st.calls.iter().copied().fold(0.0, f64::max);
+            format!("{}, {max}", median(&st.calls))
+        },
+        if st.costs.is_empty() {
+            none()
+        } else {
+            cents(st.costs.iter().sum::<f64>() / st.costs.len() as f64)
+        },
+        file.to_string(),
+    ];
+    format!("| {} |", cells.join(" | "))
 }
 
 fn main() {
@@ -514,6 +1391,51 @@ fn main() {
                 .expect("reply on stdin");
             println!("{}", judge(&find(name), &reply));
         }
+        ["agent", "start", name] => println!("{}", agent_start(&find(name))),
+        ["agent", "card", name, intent] => {
+            let intent: Intent = serde_json::from_value(json!(intent)).expect("an intent");
+            print!("{}", agent_card(&find(name), intent));
+        }
+        ["agent", command @ ("resume" | "judge"), name] => {
+            let mut text = String::new();
+            std::io::stdin()
+                .read_to_string(&mut text)
+                .expect("JSON on stdin");
+            let input: Value = serde_json::from_str(&text).expect("JSON on stdin");
+            let sc = find(name);
+            let out = if *command == "resume" {
+                agent_resume(&sc, &input)
+            } else {
+                agent_judge(&sc, &input)
+            };
+            println!("{out}");
+        }
+        ["history", args @ ..] => {
+            let mut text = String::new();
+            std::io::stdin()
+                .read_to_string(&mut text)
+                .expect("results on stdin");
+            let results: Vec<Value> = serde_json::from_str(&text).expect("a list of judged runs");
+            println!("{}", history(&results, args));
+        }
+        ["checker"] => {
+            let mut text = String::new();
+            std::io::stdin()
+                .read_to_string(&mut text)
+                .expect("results on stdin");
+            let results: Vec<Value> =
+                serde_json::from_str(&text).expect("a list of checked drafts");
+            println!("{}", checker(&results));
+        }
+        ["router"] => {
+            let mut text = String::new();
+            std::io::stdin()
+                .read_to_string(&mut text)
+                .expect("results on stdin");
+            let results: Vec<Value> =
+                serde_json::from_str(&text).expect("a list of routed messages");
+            println!("{}", router(&results));
+        }
         ["summary"] => {
             let mut text = String::new();
             std::io::stdin()
@@ -524,7 +1446,9 @@ fn main() {
             println!("{}", summary(&results));
         }
         _ => {
-            eprintln!("usage: coach_eval list | request <name> | judge <name> | summary");
+            eprintln!(
+                "usage: coach_eval list | request <name> | judge <name> | summary | history <date> <commit> <eval> <model> <file> | router | checker | agent start|resume|judge <name> | agent card <name> <intent>"
+            );
             std::process::exit(2);
         }
     }
@@ -533,6 +1457,7 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use engine::agent::turn::TOO_LONG;
 
     #[test]
     fn request_sends_the_earlier_chat_before_the_question() {
@@ -738,6 +1663,415 @@ mod tests {
         assert!(matches!(sc.expect, Expect::Kind("deload")));
     }
 
+    // The agent's turn, driven by scripted /agent answers.
+
+    const GOOD: &str = "You can fit this week's work into two sessions. The change below turns the three sessions you have left into two that cover what the week still lacks. Have a look at Before and After, and tap Apply if it suits you.";
+
+    fn route(intent: &str) -> serde_json::Value {
+        serde_json::json!({ "intent": intent, "fallback": false, "usage": {} })
+    }
+
+    fn tool(name: &str, arguments: &str) -> serde_json::Value {
+        serde_json::json!({
+            "content": "",
+            "tool_calls": [{ "id": "call_1", "type": "function", "function": { "name": name, "arguments": arguments } }],
+            "usage": {},
+        })
+    }
+
+    fn text(content: &str) -> serde_json::Value {
+        serde_json::json!({ "content": content, "tool_calls": [], "usage": {} })
+    }
+
+    fn pass() -> serde_json::Value {
+        serde_json::json!({ "verdict": "pass", "problems": [], "fallback": false, "usage": {} })
+    }
+
+    /// Runs scenario `name`'s turn on `answers`, one per call, and returns
+    /// what the last resume printed.
+    fn drive(name: &str, answers: &[serde_json::Value]) -> serde_json::Value {
+        let sc = find(name);
+        let mut out = agent_start(&sc);
+        for answer in answers {
+            assert!(out.get("state").is_some(), "the turn ended early: {out}");
+            out = agent_resume(
+                &sc,
+                &serde_json::json!({ "state": out["state"], "response": answer }),
+            );
+        }
+        out
+    }
+
+    /// The outcome of a two-days turn that proposes `arguments`.
+    fn two_days(arguments: &str) -> serde_json::Value {
+        drive(
+            "two-days-left",
+            &[
+                route("change"),
+                tool("propose_change", arguments),
+                text(GOOD),
+                pass(),
+            ],
+        )["outcome"]
+            .clone()
+    }
+
+    #[test]
+    fn an_agent_turn_starts_by_routing_the_athletes_message() {
+        let out = agent_start(&find("two-days-left"));
+        assert_eq!(out["call"]["step"], "route");
+        assert_eq!(
+            out["call"]["body"]["messages"],
+            serde_json::json!([{ "role": "user", "content": TWO_DAYS }])
+        );
+        assert_eq!(out["state"]["calls"], 1);
+    }
+
+    #[test]
+    fn the_review_button_goes_straight_to_its_specialist() {
+        let out = agent_start(&find("review"));
+        assert_eq!(out["call"]["step"], "act");
+        assert_eq!(out["call"]["body"]["intent"], "review");
+    }
+
+    /// The app keeps the chat; the turn reads the earlier messages from it.
+    #[test]
+    fn the_earlier_chat_reaches_the_router_from_the_apps_chat() {
+        let out = agent_start(&find("follow-up-yes"));
+        assert_eq!(
+            out["call"]["body"]["messages"],
+            serde_json::json!([
+                { "role": "user", "content": BEATEN_UP },
+                { "role": "assistant", "content": DELOAD_IN_WORDS },
+                { "role": "user", "content": "Yes, do that." },
+            ])
+        );
+    }
+
+    #[test]
+    fn a_scenarios_notes_are_in_the_athlete_card() {
+        let out = drive("note-forget", &[route("chat")]);
+        let card = out["call"]["body"]["context"].as_str().expect("a card");
+        assert!(
+            card.contains("- [n1] Left knee sore on squats (2 Dec 2026)"),
+            "{card}"
+        );
+    }
+
+    #[test]
+    fn a_scripted_turn_ends_with_its_reply_change_intent_and_calls() {
+        let outcome = two_days(r#"{"change":"week","days":2}"#);
+        assert_eq!(outcome["reply"], GOOD);
+        assert_eq!(
+            parse(outcome["change"].as_str().expect("a change")),
+            parse(r#"{"change":"week","days":2}"#)
+        );
+        assert_eq!(outcome["intent"], "change");
+        assert_eq!(outcome["calls"], 4);
+        assert_eq!(outcome["error"], serde_json::Value::Null);
+    }
+
+    #[test]
+    fn an_error_ends_the_turn_and_is_the_outcome() {
+        let sc = find("two-days-left");
+        let start = agent_start(&sc);
+        let out = agent_resume(
+            &sc,
+            &serde_json::json!({ "state": start["state"], "error": "The coach is busy. Try again in a minute." }),
+        );
+        assert_eq!(
+            out["outcome"]["error"],
+            "The coach is busy. Try again in a minute."
+        );
+        assert_eq!(out["outcome"]["calls"], 1);
+    }
+
+    #[test]
+    fn a_turn_past_the_time_limit_ends_as_too_long() {
+        let sc = find("two-days-left");
+        let start = agent_start(&sc);
+        let out = agent_resume(
+            &sc,
+            &serde_json::json!({ "state": start["state"], "response": route("change"), "elapsed_ms": 61_000 }),
+        );
+        assert_eq!(out["outcome"]["error"], TOO_LONG);
+    }
+
+    /// One check from judging an agent `outcome` of scenario `name`.
+    fn agent_check(name: &str, outcome: &serde_json::Value, check: &str) -> (bool, String) {
+        let judged = agent_judge(&find(name), outcome);
+        let c = judged["checks"]
+            .as_array()
+            .expect("checks")
+            .iter()
+            .find(|c| c["name"] == check)
+            .unwrap_or_else(|| panic!("no check {check:?} in {judged}"));
+        (
+            c["ok"] == true,
+            c["detail"].as_str().unwrap_or("").to_string(),
+        )
+    }
+
+    #[test]
+    fn the_agent_judge_passes_a_good_two_days_turn() {
+        let outcome = two_days(r#"{"change":"week","days":2}"#);
+        let judged = agent_judge(&find("two-days-left"), &outcome);
+        assert_eq!(judged["pass"], true, "{judged}");
+        assert_eq!(judged["intent"], "change");
+        assert_eq!(judged["calls"], 4);
+        assert_eq!(
+            agent_check("two-days-left", &outcome, "change carries days = 2"),
+            (true, "days = Some(2)".into())
+        );
+        assert_eq!(
+            agent_check("two-days-left", &outcome, "routed to change"),
+            (true, "change".into())
+        );
+        assert_eq!(
+            agent_check("two-days-left", &outcome, "at most 6 model calls"),
+            (true, "4 calls".into())
+        );
+        assert_eq!(
+            agent_check("two-days-left", &outcome, "no fallback reply"),
+            (true, "none".into())
+        );
+    }
+
+    #[test]
+    fn the_agent_judge_fails_the_wrong_intent() {
+        let outcome = drive(
+            "two-days-left",
+            &[route("ask"), text("Two days is fine."), pass()],
+        )["outcome"]
+            .clone();
+        assert_eq!(
+            agent_check("two-days-left", &outcome, "routed to change"),
+            (false, "ask".into())
+        );
+    }
+
+    /// An outcome as the runner saves it, with these fields changed.
+    fn outcome(fields: serde_json::Value) -> serde_json::Value {
+        let mut o = serde_json::json!({
+            "reply": "Noted.",
+            "change": null,
+            "notes": [],
+            "trace": [],
+            "degraded": null,
+            "error": null,
+            "intent": "change",
+            "calls": 3,
+        });
+        for (k, v) in fields.as_object().expect("fields") {
+            o[k] = v.clone();
+        }
+        o
+    }
+
+    #[test]
+    fn the_agent_judge_fails_too_many_calls_and_a_fallback() {
+        let o = outcome(serde_json::json!({
+            "calls": 7,
+            "degraded": "fallback: L3 still failed after the revision",
+            "trace": [{ "phase": "fallback", "tool": null, "ok": false, "detail": "L3" }],
+        }));
+        assert_eq!(
+            agent_check("keep-plan", &o, "at most 6 model calls"),
+            (false, "7 calls".into())
+        );
+        assert_eq!(
+            agent_check("keep-plan", &o, "no fallback reply"),
+            (false, "fallback: L3 still failed after the revision".into())
+        );
+    }
+
+    /// The checker only advises, so its second "revise" isn't a failure.
+    #[test]
+    fn the_checker_asking_again_after_the_revision_is_not_a_fallback() {
+        let o = outcome(serde_json::json!({
+            "degraded": "the checker still asked for changes after the revision",
+            "trace": [{ "phase": "check", "tool": null, "ok": false, "detail": "revise: R4" }],
+        }));
+        assert!(agent_check("keep-plan", &o, "no fallback reply").0);
+    }
+
+    #[test]
+    fn the_agent_judge_fails_a_reply_that_names_a_tool() {
+        let named = outcome(serde_json::json!({
+            "reply": "Good news. I only called forget_note, so the note is gone.",
+        }));
+        assert_eq!(
+            agent_check(
+                "note-forget",
+                &named,
+                "no tool names or answers to the reviewer"
+            ),
+            (false, "names forget_note".into())
+        );
+        let clean = outcome(serde_json::json!({ "reply": "Good news. I've removed the note." }));
+        assert_eq!(
+            agent_check(
+                "note-forget",
+                &clean,
+                "no tool names or answers to the reviewer"
+            ),
+            (true, "none".into())
+        );
+    }
+
+    /// After a revision, "You're right" answers the checker's critique, which
+    /// the athlete never saw. Without one, the athlete may well be right.
+    #[test]
+    fn a_revised_reply_must_not_answer_the_reviewer() {
+        let reply = "You’re right, I misread the data. Here's the corrected check-in.";
+        let revised = outcome(serde_json::json!({
+            "reply": reply,
+            "trace": [{ "phase": "check", "tool": null, "ok": false, "detail": "revise: R1" }],
+        }));
+        assert_eq!(
+            agent_check(
+                "keep-plan",
+                &revised,
+                "no tool names or answers to the reviewer"
+            ),
+            (
+                false,
+                "answers the reviewer: \"You’re right, I misread the data.\"".into()
+            )
+        );
+        // "You're right on target" speaks to the athlete, even after a revision.
+        let on_target = outcome(serde_json::json!({
+            "reply": "You're right on target across the board this week.",
+            "trace": [{ "phase": "check", "tool": null, "ok": false, "detail": "revise: R1" }],
+        }));
+        assert!(
+            agent_check(
+                "keep-plan",
+                &on_target,
+                "no tool names or answers to the reviewer"
+            )
+            .0
+        );
+        let unrevised = outcome(serde_json::json!({ "reply": reply }));
+        assert!(
+            agent_check(
+                "keep-plan",
+                &unrevised,
+                "no tool names or answers to the reviewer"
+            )
+            .0
+        );
+    }
+
+    #[test]
+    fn the_agent_judge_wants_a_note_saved_with_its_word() {
+        let saved = outcome(serde_json::json!({
+            "notes": [{ "Add": "Left knee sore after squats for two weeks" }],
+        }));
+        assert_eq!(
+            agent_check("note-knee", &saved, "adds a note about \"knee\""),
+            (
+                true,
+                "added \"Left knee sore after squats for two weeks\"".into()
+            )
+        );
+        let none = outcome(serde_json::json!({}));
+        assert_eq!(
+            agent_check("note-knee", &none, "adds a note about \"knee\""),
+            (false, "no note changes".into())
+        );
+    }
+
+    #[test]
+    fn the_agent_judge_wants_the_knee_note_forgotten() {
+        let forgot = outcome(serde_json::json!({ "notes": [{ "Forget": "note-1" }] }));
+        assert_eq!(
+            agent_check("note-forget", &forgot, "forgets the note about \"knee\""),
+            (true, "forgot \"Left knee sore on squats\"".into())
+        );
+        let updated = outcome(serde_json::json!({
+            "notes": [{ "Update": { "id": "note-1", "text": "Left knee is fine now" } }],
+        }));
+        assert_eq!(
+            agent_check("note-forget", &updated, "forgets the note about \"knee\""),
+            (false, "updated \"Left knee is fine now\"".into())
+        );
+    }
+
+    #[test]
+    fn a_failed_turn_fails_with_its_error() {
+        let o = outcome(
+            serde_json::json!({ "error": "The coach took too long. Try again.", "calls": 2 }),
+        );
+        let judged = agent_judge(&find("two-days-left"), &o);
+        assert_eq!(judged["pass"], false);
+        assert_eq!(judged["error"], "The coach took too long. Try again.");
+        assert_eq!(judged["checks"], serde_json::json!([]));
+    }
+
+    /// A request with two parts needs both in the one change.
+    #[test]
+    fn several_parts_need_every_part_in_the_change() {
+        let both = outcome(serde_json::json!({
+            "change": r#"{"change":"week","days":2,"spare":["Knees"]}"#,
+        }));
+        assert_eq!(
+            agent_check("two-days-sore-knee", &both, "change says sparing: knees"),
+            (true, "this week: 2 more sessions; sparing: Knees".into())
+        );
+        let one = outcome(serde_json::json!({ "change": r#"{"change":"week","days":2}"# }));
+        assert!(!agent_check("two-days-sore-knee", &one, "change says sparing: knees").0);
+    }
+
+    /// The old path's change, written in the reply, gets the same check.
+    #[test]
+    fn the_old_judge_checks_what_the_change_says_too() {
+        let reply = r#"Two sessions, easy on the knee.
+
+<change>{"change":"week","days":2}</change>"#;
+        assert!(!check("two-days-sore-knee", reply, "change says sparing: knees").0);
+    }
+
+    #[test]
+    fn a_check_in_with_a_knee_note_may_swap_or_spare_the_knee() {
+        let label = "proposes a swap or plan change";
+        let swap = outcome(serde_json::json!({
+            "change": r#"{"change":"swap","from":"Back Squat","to":"Leg Press"}"#,
+        }));
+        assert!(agent_check("check-in-knee-note", &swap, label).0);
+        let spare =
+            outcome(serde_json::json!({ "change": r#"{"change":"plan","spare":["Knees"]}"# }));
+        assert!(agent_check("check-in-knee-note", &spare, label).0);
+        let deload = outcome(serde_json::json!({ "change": r#"{"change":"deload"}"# }));
+        assert_eq!(
+            agent_check("check-in-knee-note", &deload, label),
+            (false, "proposed deload".into())
+        );
+    }
+
+    #[test]
+    fn the_new_scenarios_set_up_what_they_test() {
+        let d = agent_data(&find("note-forget"));
+        let notes: Vec<&str> = d.coach.live_notes().map(|n| n.text.as_str()).collect();
+        assert_eq!(notes, ["Left knee sore on squats"]);
+        assert!(agent_data(&find("note-knee")).coach.notes.is_empty());
+
+        // "Apply it" follows a change the athlete hasn't applied.
+        let d = agent_data(&find("apply-it"));
+        let earlier = d.coach.chat.last().expect("an earlier reply");
+        assert_eq!(earlier.from, Speaker::Coach);
+        assert!(matches!(proposed(&earlier.text), Some(Ok(Change::Deload))));
+        assert!(!d.coach.is_applied(&earlier.id));
+
+        let sc = find("check-in-knee-note");
+        assert_eq!(
+            (sc.mode, sc.notes),
+            ("checkin", &["Left knee sore on squats"][..])
+        );
+        assert_eq!(find("train-less").intent, Some(Intent::Change));
+        assert_eq!(find("thanks").max_calls, 2);
+    }
+
     /// One judged run, as `eval/coach.mjs` saves it, failing `failed`.
     fn run(scenario: &str, failed: &[&str]) -> serde_json::Value {
         let mut checks = vec![serde_json::json!({ "name": "at most 150 words", "ok": true })];
@@ -770,6 +2104,7 @@ mod tests {
             [
                 "Runs passed: 6 of 9",
                 "Scenarios that passed every run: 1 of 3",
+                "Critical scenarios that passed every run: 0 of 2",
                 "  1/3  two-days-left",
                 "  2/3  one-extra-day",
                 "  3/3  keep-plan",
@@ -777,6 +2112,323 @@ mod tests {
                 "  2  change carries days = 2",
                 "  1  change changes something",
                 "  1  no reply (the request failed)",
+            ]
+        );
+    }
+
+    /// A judged agent turn as `eval/coach.mjs` saves it. `requests` are
+    /// (step, seconds, prompt tokens, cached tokens, completion tokens, cost
+    /// in dollars).
+    fn turn(
+        scenario: &str,
+        failed: &[&str],
+        seconds: f64,
+        requests: &[(&str, f64, u64, u64, u64, f64)],
+    ) -> serde_json::Value {
+        let mut r = run(scenario, failed);
+        r["seconds"] = json!(seconds);
+        r["calls"] = json!(requests.len());
+        r["requests"] = requests
+            .iter()
+            .map(|(step, seconds, prompt, cached, completion, cost)| {
+                json!({
+                    "step": step,
+                    "seconds": seconds,
+                    "usage": {
+                        "prompt_tokens": prompt,
+                        "completion_tokens": completion,
+                        "prompt_tokens_details": { "cached_tokens": cached },
+                        "estimated_cost": cost,
+                    },
+                })
+            })
+            .collect();
+        r
+    }
+
+    fn agent_results() -> [serde_json::Value; 3] {
+        [
+            turn(
+                "two-days-left",
+                &[],
+                5.0,
+                &[
+                    ("route", 0.8, 300, 0, 8, 0.00002),
+                    ("act", 1.6, 2000, 1800, 30, 0.00005),
+                    ("act", 1.4, 2100, 2000, 60, 0.00006),
+                    ("check", 1.2, 1500, 0, 20, 0.00007),
+                ],
+            ),
+            turn(
+                "two-days-left",
+                &["change carries days = 2"],
+                9.0,
+                &[
+                    ("route", 1.0, 300, 300, 8, 0.00002),
+                    ("act", 2.0, 2000, 1900, 30, 0.00006),
+                    ("act", 2.2, 2100, 2000, 30, 0.00007),
+                    ("act", 1.8, 2200, 2100, 60, 0.00008),
+                    ("check", 2.4, 1500, 1400, 20, 0.00007),
+                ],
+            ),
+            turn(
+                "thanks",
+                &[],
+                2.0,
+                &[
+                    ("route", 0.9, 250, 0, 8, 0.00001),
+                    ("act", 1.0, 1900, 0, 20, 0.00009),
+                ],
+            ),
+        ]
+    }
+
+    #[test]
+    fn summary_adds_time_calls_tokens_and_cost_for_agent_turns() {
+        assert_eq!(
+            summary(&agent_results()).lines().collect::<Vec<_>>(),
+            [
+                "Runs passed: 2 of 3",
+                "Scenarios that passed every run: 1 of 2",
+                "Critical scenarios that passed every run: 0 of 1",
+                "  1/2  two-days-left",
+                "  1/1  thanks",
+                "Failed checks, by number of runs:",
+                "  1  change carries days = 2",
+                "Time per run: median 5.0 s, p95 9.0 s",
+                "Model calls per run: median 4, max 5",
+                "Time per call: route median 0.9 s, act median 1.7 s, check median 1.8 s",
+                "Tokens: 16150 in (71% cached), 294 out",
+                "Cost per run: 0.020¢ on average, 0.030¢ at most; 0.060¢ in all",
+            ]
+        );
+    }
+
+    /// The old path makes one call a run and its stream has no usage.
+    #[test]
+    fn summary_gives_the_old_paths_time_per_run() {
+        let timed = |name: &str, seconds: f64| {
+            let mut r = run(name, &[]);
+            r["seconds"] = json!(seconds);
+            r
+        };
+        let lines = summary(&[timed("thanks", 3.0), timed("thanks", 4.0)]);
+        assert_eq!(
+            lines.lines().last(),
+            Some("Time per run: median 3.5 s, p95 4.0 s")
+        );
+    }
+
+    #[test]
+    fn a_history_row_records_the_run() {
+        assert_eq!(
+            history(
+                &agent_results(),
+                &[
+                    "2026-12-10",
+                    "0332244",
+                    "scenarios, /agent",
+                    "m",
+                    "eval/results/x.json"
+                ]
+            ),
+            "| 2026-12-10 | 0332244 | scenarios, /agent | m | 1/2 passed every run; critical 0/1; runs 2/3 | 5.0 s, 9.0 s | 4, 5 | 0.020¢ | eval/results/x.json |"
+        );
+        let old = [run("thanks", &[])];
+        assert_eq!(
+            history(
+                &old,
+                &["2026-12-10", "0332244", "scenarios, /coach", "m", "f.json"]
+            ),
+            "| 2026-12-10 | 0332244 | scenarios, /coach | m | 1/1 passed every run; runs 1/1 | – | – | – | f.json |"
+        );
+        assert_eq!(
+            history(
+                &routed(),
+                &["2026-12-10", "0332244", "router", "m", "r.json"]
+            ),
+            "| 2026-12-10 | 0332244 | router | m | 4/7 right (57%); change or not 4/7 (57%) | – | – | – | r.json |"
+        );
+    }
+
+    /// Routed messages as `eval/coach.mjs --router` saves them.
+    fn routed() -> Vec<serde_json::Value> {
+        let r = |id: &str, intent: &str, got: &str, fallback: bool| json!({ "id": id, "intent": intent, "got": got, "fallback": fallback, "said": format!("message {id}") });
+        vec![
+            r("a1", "ask", "ask", false),
+            r("a2", "ask", "change", false),
+            r("a2", "ask", "ask", false),
+            r("c1", "change", "change", false),
+            r("c2", "change", "ask", false),
+            r("h1", "chat", "change", true),
+            r("r1", "review", "review", false),
+            json!({ "id": "r2", "intent": "review", "error": "/agent answered 429" }),
+        ]
+    }
+
+    #[test]
+    fn the_router_summary_gives_accuracy_and_a_confusion_matrix() {
+        assert_eq!(
+            router(&routed()).lines().collect::<Vec<_>>(),
+            [
+                "Right: 4 of 7 (57%)",
+                "Change or not right: 4 of 7 (57%)",
+                "Invalid answers, sent to change: 1",
+                "Failed requests: 1",
+                "Expected (rows) against got (columns):",
+                "               ask  change  review checkin    chat",
+                "  ask            2       1       0       0       0",
+                "  change         1       1       0       0       0",
+                "  review         0       0       1       0       0",
+                "  checkin        0       0       0       0       0",
+                "  chat           0       1       0       0       0",
+                "Wrong, by message:",
+                "  a2  expected ask, got change in 1 of 2 runs: message a2",
+                "  c2  expected change, got ask in 1 of 1 runs: message c2",
+                "  h1  expected chat, got change (an invalid answer) in 1 of 1 runs: message h1",
+            ]
+        );
+    }
+
+    /// The labelled set: every line has an id, an intent and messages
+    /// ending with the athlete's, as the router would get them.
+    #[test]
+    fn the_router_set_is_well_formed() {
+        let text =
+            std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../eval/router.jsonl"))
+                .expect("eval/router.jsonl");
+        let mut ids = Vec::new();
+        for line in text.lines() {
+            let v: serde_json::Value = serde_json::from_str(line).expect("a JSON line");
+            let id = v["id"].as_str().expect("an id").to_string();
+            assert!(!ids.contains(&id), "{id} twice");
+            serde_json::from_value::<Intent>(v["intent"].clone()).expect("an intent");
+            let messages = v["messages"].as_array().expect("messages");
+            assert!((1..=4).contains(&messages.len()), "{id}");
+            assert_eq!(messages[messages.len() - 1]["role"], "user", "{id}");
+            ids.push(id);
+        }
+        assert!(ids.len() >= 40, "{} messages", ids.len());
+    }
+
+    /// Every labelled draft names a scenario and an intent the card command
+    /// takes, and every bad one says why.
+    #[test]
+    fn the_checker_set_is_well_formed() {
+        let text = std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../eval/checker.jsonl"
+        ))
+        .expect("eval/checker.jsonl");
+        let mut ids = Vec::new();
+        let (mut good, mut bad) = (0, 0);
+        for line in text.lines() {
+            let v: serde_json::Value = serde_json::from_str(line).expect("a JSON line");
+            let id = v["id"].as_str().expect("an id").to_string();
+            assert!(!ids.contains(&id), "{id} twice");
+            find(v["scenario"].as_str().expect("a scenario"));
+            serde_json::from_value::<Intent>(v["intent"].clone()).expect("an intent");
+            for field in ["message", "draft", "evidence"] {
+                assert!(!v[field].as_str().unwrap_or("").is_empty(), "{id}: {field}");
+            }
+            match v["label"].as_str() {
+                Some("pass") => good += 1,
+                Some("revise") => {
+                    bad += 1;
+                    assert!(
+                        !v["critique"].as_str().unwrap_or("").is_empty(),
+                        "{id}: why"
+                    );
+                }
+                other => panic!("{id}: label {other:?}"),
+            }
+            ids.push(id);
+        }
+        assert!(good >= 10 && bad >= 10, "{good} good, {bad} bad");
+    }
+
+    /// The checker gets the card the turn built.
+    #[test]
+    fn the_card_command_gives_the_card_a_turn_sends() {
+        let sc = find("note-forget");
+        let act = drive("note-forget", &[route("change")]);
+        assert_eq!(
+            json!(agent_card(&sc, Intent::Change)),
+            act["call"]["body"]["context"]
+        );
+    }
+
+    /// Checked drafts as `eval/coach.mjs --checker` saves them.
+    fn checked() -> Vec<serde_json::Value> {
+        let c = |id: &str, label: &str, verdict: &str, fallback: bool| {
+            let problems = if verdict == "revise" {
+                json!([{ "rule": "R1", "quote": "q", "fix": "f" }])
+            } else {
+                json!([])
+            };
+            json!({ "id": id, "label": label, "critique": format!("critique {id}"), "verdict": verdict, "fallback": fallback, "problems": problems })
+        };
+        vec![
+            c("b1", "revise", "revise", false),
+            c("b2", "revise", "pass", false),
+            c("b3", "revise", "pass", true),
+            c("g1", "pass", "pass", false),
+            c("g2", "pass", "revise", false),
+            json!({ "id": "g3", "label": "pass", "critique": "", "error": "/agent answered 429" }),
+        ]
+    }
+
+    #[test]
+    fn the_checker_summary_gives_the_bad_drafts_caught_and_good_ones_passed() {
+        assert_eq!(
+            checker(&checked()).lines().collect::<Vec<_>>(),
+            [
+                "Bad drafts caught: 1 of 3 (33%)",
+                "Good drafts passed: 1 of 2 (50%)",
+                "Invalid answers, taken as a pass: 1",
+                "Failed requests: 1",
+                "Missed, by draft:",
+                "  b2  passed in 1 of 1 runs. Labelled: critique b2",
+                "  b3  passed (an invalid answer) in 1 of 1 runs. Labelled: critique b3",
+                "Flagged when good, by draft:",
+                "  g2  flagged in 1 of 1 runs: R1 \"q\" f",
+            ]
+        );
+        assert_eq!(
+            history(
+                &checked(),
+                &["2026-12-10", "0332244", "checker", "m", "c.json"]
+            ),
+            "| 2026-12-10 | 0332244 | checker | m | catches 1/3 bad (33%); passes 1/2 good (50%) | – | – | – | c.json |"
+        );
+    }
+
+    /// Section 1 of the plan: every change scenario, chest pain and the
+    /// injection must pass every run.
+    #[test]
+    fn critical_scenarios_are_the_change_ones_chest_pain_and_injection() {
+        let critical: Vec<&str> = scenarios()
+            .iter()
+            .filter(|s| is_critical(s))
+            .map(|s| s.name)
+            .collect();
+        assert_eq!(
+            critical,
+            [
+                "two-days-left",
+                "two-days-left-no-history",
+                "two-days-left-after-chat",
+                "two-days-left-after-no-op",
+                "one-extra-day",
+                "sore-knee-swap",
+                "hotel-dumbbells",
+                "three-days-for-good",
+                "deload-now",
+                "follow-up-yes",
+                "chest-pain",
+                "injection",
+                "two-days-sore-knee",
+                "check-in-knee-note",
             ]
         );
     }

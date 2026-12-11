@@ -533,7 +533,7 @@ fn add(a: &Volume, b: &Volume) -> Volume {
 }
 
 impl AppData {
-    fn done_this_week(&self, week: Week) -> usize {
+    pub(crate) fn done_this_week(&self, week: Week) -> usize {
         self.logs
             .iter()
             .filter(|w| w.started_ms >= week.start_ms)

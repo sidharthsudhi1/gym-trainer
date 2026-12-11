@@ -11,6 +11,7 @@ MODEL = "deepseek-ai/DeepSeek-V4-Flash"
 # DeepInfra's official V4 Flash release (the plain name is the preview): in
 # the 9 Dec 2026 probe it proposed a change without an extra lookup.
 AGENT_MODEL = "deepseek-ai/DeepSeek-V4-Flash-0731"
+# CHECK_MODEL, when set, is the model for /agent's check step alone.
 MAX_TOKENS = "700"
 
 # Secrets are set with `npx wrangler secret put`, never written here:

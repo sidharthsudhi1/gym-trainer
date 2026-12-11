@@ -510,10 +510,23 @@ fn normal(text: &str) -> String {
     text.to_lowercase().replace('’', "'")
 }
 
-/// Says the plan changed or will change. A note isn't the plan.
+/// Says the plan changed or will change. A note isn't the plan, an offer
+/// ("If…", "Once…") claims nothing, and nor does "nothing changes until you
+/// tap Apply", though what comes before it in the sentence still counts.
 fn claims_change(sentence: &str) -> bool {
-    let s = normal(sentence);
+    let mut s = normal(sentence);
     if has_words(&s, "note") || has_words(&s, "notes") {
+        return false;
+    }
+    if let Some(i) = ["nothing changes", "nothing will change"]
+        .iter()
+        .filter_map(|p| s.find(p))
+        .min()
+    {
+        s.truncate(i);
+    }
+    let start = s.trim_start();
+    if start.starts_with("if ") || start.starts_with("once ") {
         return false;
     }
     let after = |starts: &[&str], what: &[&str]| {
@@ -581,7 +594,7 @@ pub fn check(draft: &str, f: &Facts) -> Vec<Problem> {
             add(
                 Rule::Claims,
                 format!(
-                    "No change was proposed, but this says the plan changed or will change: {} Call propose_change first, or leave it out.",
+                    "No change was proposed, but this says the plan changed or will change: {} Call propose_change first, or leave it out. If you need their answer first, ask, and say you'll propose a change.",
                     quotes.join(" ")
                 ),
             );
@@ -662,7 +675,10 @@ pub fn check(draft: &str, f: &Facts) -> Vec<Problem> {
     } else if n > max {
         add(
             Rule::Length,
-            format!("Too long: {n} words. Keep it to {max}."),
+            format!(
+                "Too long: {n} words, over the limit of {max}. Rewrite it in at most {} words, keeping what matters most.",
+                max * 4 / 5
+            ),
         );
     }
     out
@@ -929,7 +945,9 @@ mod tests {
             check(&words(151), &f),
             [Problem {
                 rule: Rule::Length,
-                text: "Too long: 151 words. Keep it to 150.".into()
+                // Asking for less than the limit: told only "Keep it to 150",
+                // the model sent a 171-word review back unchanged.
+                text: "Too long: 151 words, over the limit of 150. Rewrite it in at most 120 words, keeping what matters most.".into()
             }]
         );
         let chat = Facts {
@@ -1053,18 +1071,27 @@ mod tests {
             "I’ll swap Back Squat for Leg Press.",
             "Your plan has been updated.",
             "Tap Apply to make it happen.",
+            // "Nothing changes until…" doesn't excuse the rest of the sentence.
+            "I've swapped Back Squat for Leg Press, and nothing changes until you tap Apply.",
         ] {
             assert_eq!(rules(&check(claim, &none)), [Rule::Claims], "{claim}");
         }
         assert_eq!(
             check("Tap Apply to make it happen.", &none)[0].text,
-            "No change was proposed, but this says the plan changed or will change: \"Tap Apply to make it happen.\" Call propose_change first, or leave it out."
+            "No change was proposed, but this says the plan changed or will change: \"Tap Apply to make it happen.\" Call propose_change first, or leave it out. If you need their answer first, ask, and say you'll propose a change."
         );
         for fine in [
             "The app will add 2.5 kg once every set reaches the top of the range.",
             "I can change the rest of this week to 5 days. Want me to?",
             "You are now in week 4 of 6.",
             "I've added a note about your knee.",
+            // Offers and how the card works, from the agent runs (change 2).
+            "If a change suits you, the app will show Before and After for you to review, and nothing changes until you tap Apply.",
+            "Nothing changes until you see the proposal and tap Apply.",
+            "If you can only do 2 more, the app will rebuild the week around that.",
+            "Once you tell me a number, I'll propose a change and the app will rebuild the week around it.",
+            // What L5's fix asks for when the model needs an answer first (change 7).
+            "Tell me how many sessions you want this week in total, and I'll propose a change.",
         ] {
             assert_eq!(check(fine, &none), [], "{fine}");
         }

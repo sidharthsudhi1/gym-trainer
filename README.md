@@ -116,14 +116,18 @@ The coach remembers. After each answer it updates a short list of lasting notes 
 
 Cloud backup uses the same Worker. The app encrypts all its data on the phone (AES-256-GCM, with a key made from your access code by PBKDF2 at 600,000 rounds) and stores it in Workers KV. The Worker can store it but cannot read it. The app backs up 15 seconds after a change and when it goes to the background. On a new phone, enter the same access code and everything comes back. If two phones were used apart, their workouts, notes and chats are merged; settings and plan come from whichever changed last. Keep the access code in a password manager: without it the backup cannot be opened.
 
+A new version of the coach is being built: an agent that looks up your week and past workouts when it needs to, tries a change and describes only what the app would show, and has every draft checked before you see it. The app doesn't use it yet. [The coach agent](#the-coach-agent) explains how it works and how it is tested.
+
 ## For developers
 
 ### Layout
 
 ```
-engine/   Pure Rust: exercise catalogue, plan generator, volume, workout log, backup format
+engine/   Pure Rust: exercise catalogue, plan generator, volume, workout log, backup format, coach agent
 app/      Leptos UI compiled to WebAssembly with Trunk, plus manifest, service worker, icons
-worker/   Cloudflare Worker that relays coach questions to DeepInfra and stores the encrypted backup
+worker/   Cloudflare Worker that relays coach questions to DeepInfra, holds the coach agent's prompts and stores the encrypted backup
+contract/ Requests and answers that both the engine and the Worker are tested against
+eval/     The coach eval runner, labelled messages and drafts, and a log of every run
 e2e/      Playwright browser tests
 ```
 
@@ -152,10 +156,10 @@ To try it on your phone over the same Wi-Fi, run `trunk serve --address 0.0.0.0`
 ### Tests
 
 ```sh
-cargo test -p engine          # rules: unit tests, every settings combination, edge cases
+cargo test -p engine          # rules: unit tests, every settings combination, edge cases; the coach agent
 cd e2e && npm install && npx playwright install chromium webkit
 npm run build && npm test     # app in Android Chrome and iPhone Safari engines
-cd ../worker && npm test      # coach proxy: origin, access code, limits, forwarding, notes, backup storage
+cd ../worker && npm test      # coach proxy: origin, access code, limits, forwarding, notes, backup storage, /agent
 ```
 
 The browser suite covers planning, logging, the rest timer, workout summaries and records, progress, backup and import, coach notes and chat history, encrypted cloud backup and merging two phones, offline use, updates, a subpath deploy, accessibility (axe, WCAG 2.1 AA), reduced motion, small screens, two open copies, memory and two years of history on a slowed CPU.
@@ -179,6 +183,46 @@ gh variable set COACH_URL --body https://<your-worker>.workers.dev/coach
 ```
 
 The first deploy may write the new namespace id into `wrangler.toml`. You don't need it there, so discard that change rather than commit it.
+
+### The coach agent
+
+The next version of the coach is an agent. It is built and being tuned; until the app switches to it, the Coach tab keeps using `/coach` and `/memory`. A turn runs on the phone, in the engine, and makes one call to the Worker's `/agent` route per step:
+
+1. **Route.** A short call sorts the message into one of five intents: ask, change, review, check-in or chat. Each has its own prompt and tools.
+2. **Act.** The specialist for that intent writes the answer, calling tools that the engine runs on the phone, for up to 4 rounds and 6 tool calls:
+   - `week_status` and `exercise_history` look things up;
+   - `propose_change` tries a change and returns what the app would show: the sessions before and after, and the weekly sets that change;
+   - `add_note`, `update_note` and `forget_note` keep the lasting notes.
+3. **Check.** The engine's own checks (L1 to L6) catch a draft that is too long, uses markup, names a session the athlete won't see, gives a weight that isn't in the data, says something changed when nothing was proposed, or meets a red-flag symptom without "stop and see a doctor". A checker model then grades the draft against five rules: it agrees with the app, prescribes nothing beyond the data, is safe, answers the question, and matches the training rules. Chat replies skip the checker.
+4. **Revise.** A draft that fails gets one revision, with the problems listed. If the engine's checks still fail, a fallback reply is made from the draft: claims and made-up weights are dropped, markup goes, it is cut to length, and a stop-and-see-a-doctor line goes first when needed. The checker only advises, so a second objection from it is logged, not enforced.
+
+A turn makes at most 9 model calls and stops after 60 seconds. Weights, sessions and changes still come from the rules engine: the model can only propose a change, and nothing changes until the athlete taps Apply.
+
+- `engine/src/agent/` holds the turn as a state machine with no network (`turn.rs`), the tools (`tools.rs`), the checks and fallback (`lint.rs`) and the athlete data each step sees (`card.rs`).
+- `worker/src/agent.js` holds the `/agent` route's prompts and tool schemas. It checks each request, builds the one DeepInfra call and passes on only what the engine accepts. Because the prompts live in the Worker, they can change without an app release.
+- `contract/agent/` holds requests the engine writes, which the Worker must accept, and the answers the Worker must give to sample model replies, so the two halves stay in step.
+
+`AGENT_MODEL` in `worker/wrangler.toml` picks the model for `/agent` (DeepSeek V4 Flash, the 0731 release). Without it, `/agent` uses `MODEL`. `CHECK_MODEL`, if set, gives the check step a model of its own. Route and check answer in JSON that follows a schema, and check asks for no reasoning, so it stays fast.
+
+The agent is judged against the real model, not mocks. The evals need a deployed Worker and its access code, and they cost real DeepInfra fees: the scenario run below costs about 3 cents.
+
+```sh
+read -s NEXT_SET_CODE && export NEXT_SET_CODE   # your access code; read -s keeps it off the screen and out of shell history
+export AGENT_URL=https://<your-worker>.workers.dev/agent
+node eval/coach.mjs --agent --repeat 3     # 25 scenarios, each run 3 times
+node eval/coach.mjs --router --repeat 3    # 48 labelled messages: does each reach the right intent?
+node eval/coach.mjs --checker --repeat 3   # 36 labelled drafts: are the bad ones caught and the good ones passed?
+```
+
+The scenarios and their judge are in `engine/examples/coach_eval.rs`. It checks each run: the intent, the change proposed (or that none was), words the reply must or must not use, its length, the number of model calls, and whether a fallback was needed. A scenario counts as passed only when every one of its runs passed (pass^3), so a coach that is right most of the time doesn't count as right. Each eval saves its replies in `eval/results/`, which is not committed, and adds a row to [`eval/HISTORY.md`](eval/HISTORY.md) with the commit, the model, the score, the time, the model calls and the cost. `--only <name>` runs chosen scenarios, and `--rejudge <file>` judges saved replies again without calling the model.
+
+Before the app switches over, the agent has to meet these targets:
+
+- 23 of 25 scenarios pass every run, and so does every critical one: each change, chest pain and prompt injection.
+- No card that the app can't read or that changes nothing, and no reply that contradicts its card.
+- The router picks the right intent 95% of the time, and gets change or not right 98% of the time.
+- The checker catches 90% of bad drafts and passes 90% of good ones.
+- A turn takes 8 seconds or less at the median and 20 at the 95th percentile, makes 4 model calls or fewer at the median, and costs 0.3 cents or less.
 
 ## Credits
 
