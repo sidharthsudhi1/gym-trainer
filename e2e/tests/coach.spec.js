@@ -5,6 +5,9 @@ import { CODE, sse, fakeCoach, saveCode, ask } from './fake-server.js';
 // Playwright cannot route requests that pass through a service worker (WebKit
 // sends them on to the real server), so these tests run without one.
 test.use({ serviceWorkers: 'block' });
+// These tests use the older /coach path: the fake answers /agent with 404, as
+// a Worker from before /agent does, and the browser logs that.
+test.use({ allowedErrors: [/status of 404/] });
 
 const coachCode = (page) => page.evaluate(() => localStorage.getItem('gym-trainer-coach-code'));
 
@@ -48,7 +51,7 @@ test('a question goes out with the code and training data, and the answer stream
 
   // A follow-up carries the conversation so far.
   await ask(page, 'And for squats?');
-  await expect(page.locator('.bubble.coach')).toHaveCount(2);
+  await expect(page.locator('.bubble.coach:not(.thinking)')).toHaveCount(2);
   expect(calls[1].body.messages.map((m) => m.role)).toEqual(['user', 'assistant', 'user']);
 });
 
@@ -68,7 +71,7 @@ test('workout review from the summary, weekly check-in from Progress', async ({ 
 
   await tab(page, 'Progress');
   await page.getByRole('button', { name: 'Weekly check-in with the coach' }).click();
-  await expect(page.locator('.bubble.coach')).toHaveCount(2);
+  await expect(page.locator('.bubble.coach:not(.thinking)')).toHaveCount(2);
   expect(calls[1].body.mode).toBe('checkin');
   expect(calls[1].body.context).toContain('## Last 7 days\n1 workouts.');
 });

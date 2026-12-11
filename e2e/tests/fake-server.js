@@ -17,13 +17,32 @@ const cors = {
  * question and records it in the returned array; /memory answers with
  * `notes(n, body)` (default: the notes unchanged) into `calls.memory`; /sync
  * keeps the backup in `store.box`, which two pages can share like one server.
+ * /agent answers the nth call with `agent(n, body)`, which may wait (a
+ * promise), into `calls.agent`. Without `agent` it answers 404, as a Worker
+ * from before /agent does, so the app uses /coach and /memory.
  */
 export async function fakeCoach(page, reply = () => ({ body: sse('Good ', 'work.') }), options = {}) {
-  const { notes = (_, body) => body.notes, store = { box: null }, sync = () => null } = options;
+  const { notes = (_, body) => body.notes, store = { box: null }, sync = () => null, agent = null } = options;
   const calls = [];
   calls.memory = [];
   calls.sync = [];
+  calls.agent = [];
   calls.store = store;
+  await page.route('**/agent', async (route) => {
+    const req = route.request();
+    if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
+    calls.agent.push({ headers: req.headers(), body: req.postDataJSON() });
+    if (!agent) return route.fulfill({ status: 404, headers: cors, contentType: 'application/json', body: '{"error":"not found"}' });
+    // A call the test didn't script fails, so the test does too.
+    const r = (await agent(calls.agent.length, req.postDataJSON())) ?? { status: 500 };
+    // No answer: the request stays open until the app gives up on it.
+    if (r.hang) return;
+    if (r.abort) return route.abort('internetdisconnected');
+    if (r.status) {
+      return route.fulfill({ status: r.status, headers: cors, contentType: 'application/json', body: '{"error":"no"}' });
+    }
+    return route.fulfill({ status: 200, headers: cors, contentType: 'application/json', body: JSON.stringify(r.json) });
+  });
   await page.route('**/coach', async (route) => {
     const req = route.request();
     if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
@@ -55,6 +74,14 @@ export async function fakeCoach(page, reply = () => ({ body: sse('Good ', 'work.
   });
   return calls;
 }
+
+/** /agent answers in the Worker's shapes (docs/agentic-coach-plan.md, 4.1). */
+export const agentRoute = (intent) => ({ json: { intent, fallback: false } });
+export const agentText = (content) => ({ json: { content, tool_calls: [], usage: {} } });
+export const agentTool = (name, args) => ({
+  json: { content: null, tool_calls: [{ id: `call-${name}`, type: 'function', function: { name, arguments: JSON.stringify(args) } }], usage: {} },
+});
+export const agentPass = { json: { verdict: 'pass', problems: [], fallback: false } };
 
 export async function saveCode(page, code = CODE) {
   await tab(page, 'Coach');
