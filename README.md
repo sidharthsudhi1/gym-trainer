@@ -30,16 +30,6 @@ The screenshots show a sample lifter in week 4 of a 6-week block, building muscl
 
 The demo video area is blank in these screenshots. In the app it plays a short YouTube clip.
 
-The AI coach (optional, see below):
-
-<table>
-  <tr>
-    <td align="center" width="33%"><img src=".github/screenshots/coach-question.png" alt="Coach answering whether to train to failure on every set: no, stopping 0 to 3 reps short works as well, citing Refalo 2023"><br><b>Ask anything</b><br>Answers stay within the app's rules and cite the research.</td>
-    <td align="center" width="33%"><img src=".github/screenshots/coach-swap-before.png" alt="Coach proposing to swap back squat for leg press after a sore knee, showing the plan before the change with back squat in Lower A"><br><b>Sore knee: before</b><br>The coach suggests a swap and shows the plan as it is now.</td>
-    <td align="center" width="33%"><img src=".github/screenshots/coach-swap-after.png" alt="The same proposal showing the plan after the change, with leg press in Lower A"><br><b>Sore knee: after</b><br>The plan with the swap. Nothing changes until you tap Apply.</td>
-  </tr>
-</table>
-
 ## Use it
 
 You don't need to set anything up. Open the live link on your phone and add it to your home screen:
