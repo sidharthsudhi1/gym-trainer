@@ -1715,6 +1715,25 @@ ul.notes button.small {
   color: var(--muted);
 }
 
+/* A dot that pulses while the coach works. */
+.bubble.thinking::before {
+  content: "";
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 8px;
+  border-radius: 50%;
+  background: currentColor;
+  vertical-align: 1px;
+  animation: think 0.9s ease-in-out infinite alternate;
+}
+
+@keyframes think {
+  from {
+    opacity: 0.25;
+  }
+}
+
 .bubble.error {
   align-self: stretch;
   max-width: none;
@@ -2115,6 +2134,10 @@ dialog.sheet::backdrop {
   button.shimmer::after,
   .confetti {
     display: none;
+  }
+
+  .bubble.thinking::before {
+    animation: none;
   }
 }
 
