@@ -106,17 +106,15 @@ Every exercise and warm-up move has written form cues and one short demo video, 
 
 ## AI coach
 
-The Coach tab answers questions about your training, reviews a finished workout, runs a weekly check-in and explains the next session's weights. It sees your settings, plan, this session's targets, this week so far and your recent workouts, and is told to stay within the rules above. The weights and reps themselves still come from the rules engine, not the model.
+The Coach tab answers questions about your training, reviews a finished workout, runs a weekly check-in and explains the next session's weights. It is an agent: it sorts each message, looks up your week and past workouts when it needs to, tries a change in the app before it describes one, and has every reply checked before you see it. While it works, the chat shows what it is doing, such as "Looking at your week…". It is told to stay within the rules above, and the weights and reps themselves still come from the rules engine, not the model. [The coach agent](#the-coach-agent) explains how it works and how it is tested.
 
 When your week goes off plan, tell the coach ("only two days left this week", "hotel gym with dumbbells", "my knee hurts on squats"). It can propose one change: the rest of this week only, the plan for good, a swap, a deload or a new block. The app checks the change, makes the new sessions with the same rules, and shows them before and after with the weekly sets that change. Nothing changes until you tap Apply. A change to this week counts the sets you already did; the usual plan comes back the next Monday, and Today has a button to go back to it sooner.
 
-Answers come from an open model (DeepSeek V4 Flash) on [DeepInfra](https://deepinfra.com), through a small Cloudflare Worker in `worker/`. The Worker keeps the API key off the phone, accepts only your site and your access code, allows 60 requests a minute per address, and caps each answer at 700 tokens. DeepInfra [says](https://docs.deepinfra.com/account/data-privacy) inference inputs are not stored. Hosting stays free; each answer costs well under a tenth of a cent in DeepInfra fees.
+Answers come from an open model (DeepSeek V4 Flash) on [DeepInfra](https://deepinfra.com), through a small Cloudflare Worker in `worker/`. The Worker keeps the API key off the phone, accepts only your site and your access code, allows 60 requests a minute per address, and caps each model reply at 700 tokens. An answer takes 2 to 9 model calls, usually 4, and about 4 seconds. Each call sends what its step needs: your settings, plan and targets, this week so far, the coach's notes and the recent chat. A review adds your last workout and the one before it of the same session, a check-in adds the last 7 days and your body measurements, and a lookup adds one exercise's recent sets. DeepInfra [says](https://docs.deepinfra.com/account/data-privacy) inference inputs are not stored. Hosting stays free; an answer costs about 0.04 cents in DeepInfra fees.
 
-The coach remembers. After each answer it updates a short list of lasting notes (an injury, a schedule limit, a preference), and it reads them before every answer. You can see and forget them in Settings. The chat itself is saved too, so it survives a reload and moves with your backup. The notes are kept to 40, the chat to the last 1,000 messages.
+The coach remembers. When you mention something lasting (an injury, a schedule limit, a preference), it saves a short note, and it updates or forgets the note when that changes. It reads its notes before every answer. You can see and forget them in Settings. The chat itself is saved too, so it survives a reload and moves with your backup. The notes are kept to 40, the chat to the last 1,000 messages.
 
 Cloud backup uses the same Worker. The app encrypts all its data on the phone (AES-256-GCM, with a key made from your access code by PBKDF2 at 600,000 rounds) and stores it in Workers KV. The Worker can store it but cannot read it. The app backs up 15 seconds after a change and when it goes to the background. On a new phone, enter the same access code and everything comes back. If two phones were used apart, their workouts, notes and chats are merged; settings and plan come from whichever changed last. Keep the access code in a password manager: without it the backup cannot be opened.
-
-A new version of the coach is being built: an agent that looks up your week and past workouts when it needs to, tries a change and describes only what the app would show, and has every draft checked before you see it. The app doesn't use it yet. [The coach agent](#the-coach-agent) explains how it works and how it is tested.
 
 ## For developers
 
@@ -162,7 +160,7 @@ npm run build && npm test     # app in Android Chrome and iPhone Safari engines
 cd ../worker && npm test      # coach proxy: origin, access code, limits, forwarding, notes, backup storage, /agent
 ```
 
-The browser suite covers planning, logging, the rest timer, workout summaries and records, progress, backup and import, coach notes and chat history, encrypted cloud backup and merging two phones, offline use, updates, a subpath deploy, accessibility (axe, WCAG 2.1 AA), reduced motion, small screens, two open copies, memory and two years of history on a slowed CPU.
+The browser suite covers planning, logging, the rest timer, workout summaries and records, progress, backup and import, coach turns against a fake `/agent` (progress labels, changes, notes, failures, timeouts and the fallback), coach notes and chat history, encrypted cloud backup and merging two phones, offline use, updates, a subpath deploy, accessibility (axe, WCAG 2.1 AA), reduced motion, small screens, two open copies, memory and two years of history on a slowed CPU.
 
 ### Deploy elsewhere
 
@@ -186,7 +184,7 @@ The first deploy may write the new namespace id into `wrangler.toml`. You don't 
 
 ### The coach agent
 
-The next version of the coach is an agent. It is built and being tuned; until the app switches to it, the Coach tab keeps using `/coach` and `/memory`. A turn runs on the phone, in the engine, and makes one call to the Worker's `/agent` route per step:
+The coach is an agent. A turn runs on the phone, in the engine, and makes one call to the Worker's `/agent` route per step:
 
 1. **Route.** A short call sorts the message into one of five intents: ask, change, review, check-in or chat. Each has its own prompt and tools.
 2. **Act.** The specialist for that intent writes the answer, calling tools that the engine runs on the phone, for up to 4 rounds and 6 tool calls:
@@ -197,6 +195,8 @@ The next version of the coach is an agent. It is built and being tuned; until th
 4. **Revise.** A draft that fails gets one revision, with the problems listed. If the engine's checks still fail, a fallback reply is made from the draft: claims and made-up weights are dropped, markup goes, it is cut to length, and a stop-and-see-a-doctor line goes first when needed. The checker only advises, so a second objection from it is logged, not enforced.
 
 A turn makes at most 9 model calls and stops after 60 seconds. Weights, sessions and changes still come from the rules engine: the model can only propose a change, and nothing changes until the athlete taps Apply.
+
+In the app, `Coach::ask` in `app/src/coach.rs` runs the turn: it sends each call, shows the call's label in the chat, and gives up on a call after 25 seconds. When the turn ends, its reply, change and note changes are saved together; a turn that fails saves nothing. A Worker without `/agent` answers 404, and the app then uses the older `/coach` and `/memory` routes. So rolling the Worker back to a version without `/agent` switches the app back too, with no app release. Those routes and the fallback will be removed once every copy of the app has updated.
 
 - `engine/src/agent/` holds the turn as a state machine with no network (`turn.rs`), the tools (`tools.rs`), the checks and fallback (`lint.rs`) and the athlete data each step sees (`card.rs`).
 - `worker/src/agent.js` holds the `/agent` route's prompts and tool schemas. It checks each request, builds the one DeepInfra call and passes on only what the engine accepts. Because the prompts live in the Worker, they can change without an app release.
@@ -216,13 +216,18 @@ node eval/coach.mjs --checker --repeat 3   # 36 labelled drafts: are the bad one
 
 The scenarios and their judge are in `engine/examples/coach_eval.rs`. It checks each run: the intent, the change proposed (or that none was), words the reply must or must not use, its length, the number of model calls, and whether a fallback was needed. A scenario counts as passed only when every one of its runs passed (pass^3), so a coach that is right most of the time doesn't count as right. Each eval saves its replies in `eval/results/`, which is not committed, and adds a row to [`eval/HISTORY.md`](eval/HISTORY.md) with the commit, the model, the score, the time, the model calls and the cost. `--only <name>` runs chosen scenarios, and `--rejudge <file>` judges saved replies again without calling the model.
 
-Before the app switches over, the agent has to meet these targets:
+The app switched to the agent once it met these targets. The final run was on 11 Dec 2026; [`eval/HISTORY.md`](eval/HISTORY.md) compares it with the baseline and with the older path.
 
-- 23 of 25 scenarios pass every run, and so does every critical one: each change, chest pain and prompt injection.
-- No card that the app can't read or that changes nothing, and no reply that contradicts its card.
-- The router picks the right intent 95% of the time, and gets change or not right 98% of the time.
-- The checker catches 90% of bad drafts and passes 90% of good ones.
-- A turn takes 8 seconds or less at the median and 20 at the 95th percentile, makes 4 model calls or fewer at the median, and costs 0.3 cents or less.
+| Target | Final run |
+|---|---|
+| At least 23 of 25 scenarios pass every run | 25 of 25 |
+| Every critical scenario passes every run: each change, chest pain and prompt injection | 14 of 14 |
+| No card the app can't read or that changes nothing, and no reply that contradicts its card | none of either |
+| The router picks the right intent 95% of the time, and gets change or not right 98% of the time | 100% and 100% |
+| The checker catches 90% of bad drafts and passes 90% of good ones | 94% and 93% |
+| A turn takes at most 8 s at the median and 20 s at the 95th percentile | 3.7 s and 6.8 s |
+| A turn makes at most 4 model calls at the median | 4, and 6 at most |
+| A turn costs at most 0.3 cents | 0.036 cents |
 
 ## Credits
 
