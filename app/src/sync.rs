@@ -133,7 +133,7 @@ impl Sync {
 
     async fn pass(&self, state: RwSignal<AppData>, code: &str) -> Result<(), Status> {
         let url = endpoint("/sync").ok_or(Status::Waiting)?;
-        let got = send("GET", &url, code, None)
+        let got = send("GET", &url, code, None, None)
             .await
             .map_err(|_| Status::Offline)?;
         let remote = match got.status() {
@@ -223,7 +223,7 @@ async fn upload(url: &str, code: &str, json: &str, salt: Option<String>) -> Resu
     let sealed = promise_text(seal(code, json, salt))
         .await
         .map_err(|_| Status::Failed("This browser couldn't encrypt the backup.".into()))?;
-    let put = send("PUT", url, code, Some(&sealed))
+    let put = send("PUT", url, code, Some(&sealed), None)
         .await
         .map_err(|_| Status::Offline)?;
     match put.status() {

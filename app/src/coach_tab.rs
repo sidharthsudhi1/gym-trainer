@@ -330,6 +330,9 @@ pub fn CoachTab() -> impl IntoView {
         out
     };
     let streaming = move || {
+        if let Some(label) = coach.progress.get() {
+            return Some(view! { <div class="bubble coach thinking">{label}</div> }.into_any());
+        }
         coach.pending.get().map(|t| {
             let shown = visible(&t);
             if shown.is_empty() {

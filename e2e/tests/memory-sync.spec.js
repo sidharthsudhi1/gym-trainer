@@ -4,6 +4,9 @@ import { CODE, fakeCoach, saveCode, ask } from './fake-server.js';
 
 // Routed requests skip the service worker (see coach.spec.js).
 test.use({ serviceWorkers: 'block' });
+// These tests use the older /coach path: the fake answers /agent with 404, as
+// a Worker from before /agent does, and the browser logs that.
+test.use({ allowedErrors: [/status of 404/] });
 
 const KNEE = 'Left knee sore on deep squats (6 Dec)';
 
@@ -47,7 +50,7 @@ test('the coach saves notes after a chat, reads them next time, and forgets on r
 
   await tab(page, 'Coach');
   await ask(page, 'What should I do on leg day?');
-  await expect(page.locator('.bubble.coach')).toHaveCount(2);
+  await expect(page.locator('.bubble.coach:not(.thinking)')).toHaveCount(2);
   expect(calls[1].body.context).toContain(`## Coach notes from earlier chats`);
   expect(calls[1].body.context).toContain(`- ${KNEE}`);
   await expect.poll(() => calls.memory.length).toBe(2);
@@ -59,7 +62,7 @@ test('the coach saves notes after a chat, reads them next time, and forgets on r
   await expect(page.getByText('No notes yet.', { exact: false })).toBeVisible();
   await tab(page, 'Coach');
   await ask(page, 'And now?');
-  await expect(page.locator('.bubble.coach')).toHaveCount(3);
+  await expect(page.locator('.bubble.coach:not(.thinking)')).toHaveCount(3);
   expect(calls[2].body.context).not.toContain(KNEE);
 });
 
@@ -74,7 +77,7 @@ test('the chat survives a reload and still goes out as history', async ({ page }
   await expect(page.locator('.bubble.user')).toHaveText('Why 3 sets?');
   await expect(page.locator('.bubble.coach')).toHaveText('Good work.');
   await ask(page, 'And squats?');
-  await expect(page.locator('.bubble.coach')).toHaveCount(2);
+  await expect(page.locator('.bubble.coach:not(.thinking)')).toHaveCount(2);
   expect(calls[1].body.messages.map((m) => m.role)).toEqual(['user', 'assistant', 'user']);
   // The streaming reply shows before it is saved, so wait for the save.
   await expect.poll(async () => (await stored(page)).coach.chat.map((m) => m.from)).toEqual(['athlete', 'coach', 'athlete', 'coach']);

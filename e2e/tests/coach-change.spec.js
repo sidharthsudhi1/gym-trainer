@@ -4,6 +4,9 @@ import { sse, fakeCoach, saveCode, ask } from './fake-server.js';
 
 // Playwright cannot route requests that pass through a service worker.
 test.use({ serviceWorkers: 'block' });
+// These tests use the older /coach path: the fake answers /agent with 404, as
+// a Worker from before /agent does, and the browser logs that.
+test.use({ allowedErrors: [/status of 404/] });
 
 const card = (page) => page.locator('section.card.proposal').last();
 const sessionNames = (page) => card(page).locator('ul.proposal-sessions strong');
